@@ -21,6 +21,9 @@ SSL_CONTEXT.check_hostname = False
 SSL_CONTEXT.verify_mode = ssl.CERT_NONE
 
 STASHDB_ENDPOINT = 'https://stashdb.org/graphql'
+JAVSTASH_ENDPOINT = 'https://javstash.org/graphql'
+# Favorites sync only to these stash-boxes; any other linked endpoint is ignored.
+SYNC_ENDPOINTS = (STASHDB_ENDPOINT, JAVSTASH_ENDPOINT)
 
 # Gallery tag configuration - always add this tag when performer is favorited
 GALLERY_TAG_ID = "4623"
@@ -90,26 +93,26 @@ def get_stashboxes():
     return result.get("configuration", {}).get("general", {}).get("stashBoxes", [])
 
 
-def get_stashdb_credentials(endpoint, api_key):
-    """Get endpoint and api_key for stashdb.org, fetching from config if not provided.
-    
+def get_sync_credentials(endpoint, api_key):
+    """Get (endpoint, api_key) pairs to sync, fetching from config if not provided.
+
     Args:
         endpoint: Provided endpoint or None/empty
         api_key: Provided api_key or None/empty
-    
+
     Returns:
-        Tuple of (endpoint, api_key) or (None, None) if not configured
+        List of (endpoint, api_key) for each SYNC_ENDPOINTS entry configured in
+        Stash with an API key (or just the provided pair)
     """
     if endpoint and api_key:
-        return endpoint, api_key
-    
+        return [(endpoint, api_key)]
+
     stashboxes = get_stashboxes()
     stashbox_map = {sb.get('endpoint'): sb.get('api_key') for sb in stashboxes if sb.get('endpoint') and sb.get('api_key')}
-    if STASHDB_ENDPOINT in stashbox_map:
-        return STASHDB_ENDPOINT, stashbox_map[STASHDB_ENDPOINT]
-    
-    log.error(f"No stashdb.org endpoint configured in Stash. Please configure a stash-box with endpoint {STASHDB_ENDPOINT}")
-    return None, None
+    creds = [(ep, stashbox_map[ep]) for ep in SYNC_ENDPOINTS if ep in stashbox_map]
+    if not creds:
+        log.error(f"None of {', '.join(SYNC_ENDPOINTS)} is configured with an API key in Stash")
+    return creds
 
 def get_performer(performer_id):
     """Get performer details including stash_ids, favorite status, and tags"""
@@ -320,8 +323,8 @@ if hook_context:
                 endpoint = stash_id_entry.get('endpoint')
                 stash_id = stash_id_entry.get('stash_id')
                 
-                # Only sync with stashdb.org
-                if endpoint != STASHDB_ENDPOINT:
+                # Only sync with StashDB and JAVStash
+                if endpoint not in SYNC_ENDPOINTS:
                     continue
                 
                 api_key = stashbox_map.get(endpoint)
@@ -362,8 +365,8 @@ if hook_context:
                 endpoint = stash_id_entry.get('endpoint')
                 stash_id = stash_id_entry.get('stash_id')
                 
-                # Only sync with stashdb.org
-                if endpoint != STASHDB_ENDPOINT:
+                # Only sync with StashDB and JAVStash
+                if endpoint not in SYNC_ENDPOINTS:
                     continue
                 
                 api_key = stashbox_map.get(endpoint)
@@ -380,10 +383,8 @@ if hook_context:
 
 # Handle task execution (triggered manually)
 elif name == 'favorite_performers_sync':
-    endpoint, api_key = get_stashdb_credentials(args.get('endpoint'), args.get('api_key'))
-    if endpoint and api_key:
+    for endpoint, api_key in get_sync_credentials(args.get('endpoint'), args.get('api_key')):
         set_stashbox_favorite_performers(server_connection, endpoint, api_key, tag_errors, tag_name)
 elif name == 'favorite_studios_sync':
-    endpoint, api_key = get_stashdb_credentials(args.get('endpoint'), args.get('api_key'))
-    if endpoint and api_key:
+    for endpoint, api_key in get_sync_credentials(args.get('endpoint'), args.get('api_key')):
         set_stashbox_favorite_studios(server_connection, endpoint, api_key, tag_errors, tag_name)

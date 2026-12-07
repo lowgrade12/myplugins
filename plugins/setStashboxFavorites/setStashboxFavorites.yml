@@ -1,7 +1,7 @@
 name: Set Stashbox Favorites
 # requires: stashUserscriptLibrary7dJx1qP
 description: Set Stashbox favorite performers and studios according to stash favorites
-version: 0.9.2
+version: 0.10.0
 url: https://github.com/lowgrade12/myplugins
 settings:
   tagErrors:
@@ -24,11 +24,11 @@ exec:
 interface: raw
 hooks:
   - name: Sync performer favorite on update
-    description: Syncs performer favorite status to stashdb.org when a performer is updated
+    description: Syncs performer favorite status to StashDB and JAVStash when a performer is updated
     triggeredBy:
       - Performer.Update.Post
   - name: Sync studio favorite on update
-    description: Syncs studio favorite status to stashdb.org when a studio is updated
+    description: Syncs studio favorite status to StashDB and JAVStash when a studio is updated
     triggeredBy:
       - Studio.Update.Post
 tasks:
