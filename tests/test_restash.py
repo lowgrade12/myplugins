@@ -763,5 +763,46 @@ class DisablePluginsTest(TempPathsMixin, unittest.TestCase):
         self.assertFalse(stash.plugins["already_off"])
 
 
+    def spy_full(self, seen, fail=False):
+        real_full = restash._run_full
+
+        def spy(st, settings):
+            seen.update(st.plugins)
+            if fail:
+                raise RuntimeError("boom")
+            return real_full(st, settings)
+        return mock.patch.object(restash, "_run_full", spy)
+
+    def test_own_hooks_paused_during_scoring_run(self):
+        stash = FakeStash()               # disablePluginsBeforeRun is off by default
+        seen = {}
+        with self.spy_full(seen):
+            self.assertEqual(self.run_task(stash, "full"), 0)
+        self.assertFalse(seen["restash"])        # its own score writes fire no hooks
+        self.assertTrue(seen["other_a"])         # others untouched without the setting
+        self.assertTrue(stash.plugins["restash"])
+        self.assertFalse(self.disabled_path.exists())
+
+    def test_own_hooks_come_back_when_the_run_fails(self):
+        stash = FakeStash()
+        seen = {}
+        with self.spy_full(seen, fail=True), self.assertRaises(RuntimeError):
+            self.run_task(stash, "full")
+        self.assertFalse(seen["restash"])
+        self.assertTrue(stash.plugins["restash"])
+        self.assertFalse(self.disabled_path.exists())
+
+    def test_already_disabled_restash_stays_disabled(self):
+        stash = FakeStash()
+        stash.plugins["restash"] = False          # e.g. a tools/run_local.py dev run
+        self.run_task(stash, "full")
+        self.assertFalse(stash.plugins["restash"])
+
+    def test_non_scoring_modes_do_not_pause_restash(self):
+        stash = FakeStash()
+        self.run_task(stash, "backup-ratings")
+        self.assertFalse(any("setPluginsEnabled" in q for q, _ in stash.calls))
+        self.assertTrue(stash.plugins["restash"])
+
 if __name__ == "__main__":
     unittest.main()
