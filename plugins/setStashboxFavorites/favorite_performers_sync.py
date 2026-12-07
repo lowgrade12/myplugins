@@ -16,7 +16,9 @@ def stashbox_call_graphql(endpoint, boxapi_key, query, variables=None):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "ApiKey": boxapi_key
+        "ApiKey": boxapi_key,
+        # JAVStash's Cloudflare returns 403 for the default Python-urllib agent
+        "User-Agent": "setStashboxFavorites (Stash plugin)",
     }
     
     data = json.dumps({
