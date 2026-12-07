@@ -36,14 +36,22 @@ hook_context = args.get('hookContext')
 server_connection = json_input.get("server_connection", {})
 
 # Hooks fire on every performer/studio update (ratings, tags, custom fields,
-# other plugins' batch jobs...). Only the favorite flag matters here, so exit
-# before making any Stash or StashDB requests when Stash reports which fields
-# changed and "favorite" isn't one of them. Older Stash versions don't send
+# other plugins' batch jobs...). Only the favorite flag and stash_ids matter
+# here (a favorite newly linked to a stash-box needs syncing too), so exit
+# before making any Stash or stash-box requests when Stash reports which
+# fields changed and neither is one of them. Older Stash versions don't send
 # inputFields, in which case we fall through to the previous behaviour.
+_changed_fields = None
 if hook_context:
     _changed_fields = hook_context.get('inputFields')
-    if _changed_fields is not None and 'favorite' not in _changed_fields:
+    if _changed_fields is not None and not {'favorite', 'stash_ids'} & set(_changed_fields):
         sys.exit(0)
+
+
+def link_only_non_favorite(entity):
+    """True when only stash_ids changed on a non-favorite: nothing to sync."""
+    return (_changed_fields is not None and 'favorite' not in _changed_fields
+            and not (entity or {}).get('favorite'))
 
 
 def get_stash_url():
@@ -315,7 +323,9 @@ if hook_context:
     if hook_type == 'Studio.Update.Post' and entity_id:
         log.debug(f"Hook triggered for studio ID: {entity_id}")
         studio = get_studio(entity_id)
-        if studio and studio.get('stash_ids'):
+        if link_only_non_favorite(studio):
+            log.debug(f"Studio {entity_id} stash_ids changed but it isn't a favorite, skipping")
+        elif studio and studio.get('stash_ids'):
             stashboxes = get_stashboxes()
             stashbox_map = {sb.get('endpoint'): sb.get('api_key') for sb in stashboxes if sb.get('endpoint') and sb.get('api_key')}
             
@@ -357,7 +367,9 @@ if hook_context:
                     gallery_tag.get('name', GALLERY_TAG_NAME)
                 )
         
-        if performer and performer.get('stash_ids'):
+        if link_only_non_favorite(performer):
+            log.debug(f"Performer {entity_id} stash_ids changed but it isn't a favorite, skipping")
+        elif performer and performer.get('stash_ids'):
             stashboxes = get_stashboxes()
             stashbox_map = {sb.get('endpoint'): sb.get('api_key') for sb in stashboxes if sb.get('endpoint') and sb.get('api_key')}
             
