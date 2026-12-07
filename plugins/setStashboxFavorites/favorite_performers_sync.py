@@ -123,7 +123,7 @@ query Performers($input: PerformerQueryInput!) {
             break
         if total_count is None:
             total_count = query_performers.get("count")
-            max_request_count = math.ceil(total_count / per_page)
+            max_request_count = max(1, math.ceil(total_count / per_page))
 
         log.info(f'Received page {variables["input"]["page"] - 1} of {max_request_count}')
         log.progress(((variables["input"]["page"] - 1) / max_request_count) * 0.5)
@@ -597,7 +597,7 @@ query Studios($input: StudioQueryInput!) {
             break
         if total_count is None:
             total_count = query_studios.get("count")
-            max_request_count = math.ceil(total_count / per_page)
+            max_request_count = max(1, math.ceil(total_count / per_page))
 
         log.info(f'Received page {variables["input"]["page"] - 1} of {max_request_count}')
         log.progress(((variables["input"]["page"] - 1) / max_request_count) * 0.5)
