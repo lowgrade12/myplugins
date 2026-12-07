@@ -108,6 +108,8 @@ Caches written before 0.7.0 lack the performer distribution: run Quick Refresh o
 
 Plugins that Restash disables are recorded in `.restash_disabled_plugins.json` before they are switched off. Every Dry Run / Recompute All / Quick Refresh re-enables everything in that file when it finishes, so plugins come back even after a cancelled or crashed run, or after the standalone **Disable Other Plugins** task.
 
+Every Dry Run / Recompute All / Quick Refresh also switches **Restash itself** off while it runs, whatever *Disable other plugins before run* is set to. Restash hooks `Scene.Update.Post`, so otherwise each of the run's own score writes would start a Restash process (about 30 ms each), which made a reseed-day refresh take half an hour instead of a few minutes. Stash keeps running a task whose plugin is switched off; only its hooks and page scripts (such as *Not in your library*) pause until the run finishes. If a run is cancelled or crashes, Restash stays off: switch it back on under **Settings → Plugins**, and the next scoring run re-enables anything else it had switched off.
+
 ## License
 
 [MIT](https://github.com/Espionage9248/Restash/blob/main/LICENSE) © 2026 Espionage9248 (original), modifications by lowgrade12.

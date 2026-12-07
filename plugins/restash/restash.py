@@ -105,6 +105,22 @@ def _disable_other_plugins(stash) -> None:
                  f"Dry Run / Recompute All / Quick Refresh finishes.")
 
 
+def _pause_own_hooks(stash) -> None:
+    """Disable Restash itself for the rest of a scoring run. Restash hooks
+    Scene.Update.Post (to score scenes as they're organized), so without this
+    every one of the run's own score writes starts a Restash process: about 30 ms
+    each on the server, which turns a reseed day's tens of thousands of writes
+    into half an hour. Stash only reads the disabled list when it runs hooks, so
+    this running task carries on. Recorded like the other plugins, so the run's
+    finally re-enables it. Left alone if it is already disabled (a dev run)."""
+    status = _get_plugins_status(stash)
+    if status.get(PLUGIN_ID) is not True:
+        return
+    _save_disabled_record(_load_disabled_record() + [PLUGIN_ID])
+    if _set_plugins_enabled(stash, {PLUGIN_ID: False}):
+        log.info("[Restash] Paused Restash's own hooks for this run.")
+
+
 def _restore_disabled_plugins(stash) -> None:
     """Re-enable every plugin Restash recorded as disabled — by this run, by the
     standalone Disable Other Plugins task, or by an earlier run that died before
@@ -340,8 +356,10 @@ def run(payload: dict) -> int:
         _disable_other_plugins(stash)
         return 0
 
-    # Optionally disable other plugins before scoring tasks
+    # Before scoring tasks: pause Restash's own hooks, and optionally other plugins
     scoring = mode in SCORING_MODES
+    if scoring:
+        _pause_own_hooks(stash)
     if scoring and settings.disable_plugins_before_run:
         _disable_other_plugins(stash)
 
