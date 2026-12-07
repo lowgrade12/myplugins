@@ -2,19 +2,19 @@
 
 > **Note**: This plugin is inspired by [stashSetStashboxFavoritePerformers](https://github.com/lowgrade12/myplugins/tree/main/reference/stashSetStashboxFavoritePerformers).
 
-A plugin for [Stash](https://stashapp.cc/) that synchronizes your favorite performers and studios with StashDB (stashdb.org). When you mark a performer or studio as a favorite in Stash, it automatically updates their favorite status on StashDB.
+A plugin for [Stash](https://stashapp.cc/) that synchronizes your favorite performers and studios with StashDB (stashdb.org) and JAVStash (javstash.org). When you mark a performer or studio as a favorite in Stash, it automatically updates their favorite status on each of those stash-boxes they're linked to. Other stash-boxes (TPDB, FansDB, ...) are never touched.
 
 ## Features
 
 ### Automatic Sync (Hooks)
-- **Performer favorites** - Automatically syncs to StashDB when you update a performer in Stash
-- **Studio favorites** - Automatically syncs to StashDB when you update a studio in Stash
+- **Performer favorites** - Automatically syncs to StashDB and JAVStash when you update a performer in Stash
+- **Studio favorites** - Automatically syncs to StashDB and JAVStash when you update a studio in Stash
 - **Real-time updates** - Changes are pushed immediately via `Performer.Update.Post` and `Studio.Update.Post` hooks
 - **Gallery tag support** - Optionally add a tag (e.g., "[Stashbox Performer Gallery]") to performers when they are favorited
 
 ### Manual Sync (Tasks)
-- **Bulk performer sync** - Sync all favorite performers to StashDB at once
-- **Bulk studio sync** - Sync all favorite studios to StashDB at once
+- **Bulk performer sync** - Sync all favorite performers to StashDB and JAVStash at once
+- **Bulk studio sync** - Sync all favorite studios to StashDB and JAVStash at once
 
 ### Error Handling
 - **Invalid StashID tagging** - Optionally tag performers/studios with invalid or missing StashDB IDs
@@ -24,7 +24,7 @@ A plugin for [Stash](https://stashapp.cc/) that synchronizes your favorite perfo
 
 1. Download the `/plugins/setStashboxFavorites/` folder to your Stash plugins directory
 2. Reload plugins in Stash (Settings → Plugins → Reload)
-3. Configure your StashDB API key in Settings → Plugins
+3. Configure your StashDB and/or JAVStash API key in Settings → Metadata Providers → Stash-box Endpoints
 
 ## Configuration
 
@@ -37,12 +37,14 @@ A plugin for [Stash](https://stashapp.cc/) that synchronizes your favorite perfo
 | **Add gallery tag to favorited performers** | When enabled, adds a tag to performers when they are added to favorites |
 | **Gallery tag name** | The name of the tag to add to favorited performers (default: `[Stashbox Performer Gallery]`) |
 
-### StashDB Configuration
+### Stash-box Configuration
 
-The plugin requires a configured StashDB endpoint in Stash:
+The plugin syncs to whichever of these endpoints are configured in Stash with an API key:
 1. Go to Settings → Metadata Providers → Stash-box Endpoints
-2. Add or verify the StashDB endpoint: `https://stashdb.org/graphql`
-3. Enter your StashDB API key
+2. Add or verify the endpoints exactly as `https://stashdb.org/graphql` and `https://javstash.org/graphql`
+3. Enter the API key for each
+
+The bulk sync tasks make each stash-box's favorites match Stash's: favorites set only on the stash-box (not in Stash) are removed there.
 
 ## Usage
 
@@ -52,7 +54,7 @@ Once installed, the plugin automatically syncs favorites when you:
 1. Mark a performer as favorite/unfavorite in Stash
 2. Mark a studio as favorite/unfavorite in Stash
 
-The change is pushed to StashDB immediately (requires the performer/studio to have a valid StashDB stash_id).
+The change is pushed immediately to StashDB and/or JAVStash (requires the performer/studio to have a stash_id for that endpoint).
 
 ### Manual Bulk Sync
 
@@ -65,8 +67,8 @@ To sync all favorites at once:
 ## Requirements
 
 - Stash v0.27 or later
-- A StashDB account with API key
-- Performers/studios must have valid StashDB stash_ids to sync
+- A StashDB and/or JAVStash account with API key
+- Performers/studios must have valid StashDB or JAVStash stash_ids to sync
 
 ### Dependencies
 
@@ -78,21 +80,21 @@ The plugin uses the following Python dependencies:
 
 1. **On Update Hook**: When a performer/studio is updated:
    - Fetches the performer/studio details including stash_ids
-   - Checks if they have a StashDB stash_id
-   - Retrieves your StashDB API key from Stash configuration
-   - Calls the StashDB API to set the favorite status
+   - Checks for StashDB and JAVStash stash_ids (others are skipped)
+   - Retrieves the matching API key from Stash configuration
+   - Calls that stash-box's API to set the favorite status
 
 2. **Bulk Sync Task**: When manually triggered:
    - Queries all performers/studios marked as favorites in Stash
-   - For each with a valid StashDB stash_id, updates the favorite status on StashDB
+   - Runs once per configured endpoint (StashDB, then JAVStash), updating favorites for each performer/studio with a stash_id there
    - Optionally tags entries with invalid stash_ids
 
 ## Troubleshooting
 
 ### Favorites not syncing
 
-1. **Check StashDB configuration**: Ensure you have the StashDB endpoint configured with a valid API key
-2. **Verify stash_id**: The performer/studio must have a valid StashDB stash_id
+1. **Check stash-box configuration**: Ensure the StashDB/JAVStash endpoint is configured with exactly the URL above and a valid API key
+2. **Verify stash_id**: The performer/studio must have a stash_id for that endpoint
 3. **Check logs**: Enable debug logging to see detailed sync information
 
 ### Invalid StashID Tag
