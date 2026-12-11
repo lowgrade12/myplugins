@@ -1,0 +1,27 @@
+name: JAV Performer Names
+description: Gives performers created from JAVStash an English name, links StashDB when the match is certain, and keeps the Japanese name as an alias.
+version: 1.0.0
+url: https://github.com/lowgrade12/myplugins
+exec:
+  - python
+  - "{pluginDir}/javPerformerNames.py"
+interface: raw
+hooks:
+  - name: Name new JAVStash performers
+    description: When a performer is created with a JAVStash stash ID and a Japanese name, switch to an English name and link StashDB if it's a certain match.
+    triggeredBy:
+      - Performer.Create.Post
+tasks:
+  - name: Dry run on existing performers
+    description: Log what would change for every JAVStash performer that still has a Japanese name, without changing anything.
+    defaultArgs:
+      mode: dry_run
+  - name: Process existing performers
+    description: Apply the renaming to every JAVStash performer that still has a Japanese name.
+    defaultArgs:
+      mode: process_all
+settings:
+  disableHook:
+    displayName: Disable automatic renaming
+    description: Turn off the hook so performers are only processed by the tasks.
+    type: BOOLEAN
