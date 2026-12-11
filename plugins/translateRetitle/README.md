@@ -1,6 +1,6 @@
 # Translate Retitle
 
-Manual-use Stash UI plugin for edit forms with **Title**, **Details**, and **Code** fields.
+Stash plugin for JAV scenes with **Title**, **Details**, and **Code** fields. It runs automatically after a JAVStash match, and from buttons on edit forms and scene lists.
 
 ## What it does
 
@@ -18,8 +18,8 @@ When you click **Translate + Retitle**, it:
 
 ## Notes
 
-- This plugin is **manual only** and never runs automatically.
-- It does **not** auto-save; review the result and save in Stash as normal.
+- **Automatic:** after any scene update (Identify included), a scene that has a JAVStash stash ID, a code, and a title that still contains Japanese text gets the same workflow and is saved directly. Titles without Japanese text are left alone, so a title you set yourself isn't overwritten. If translation fails, the original text is kept in Details and the title still becomes the code. Turn it off with the **Disable automatic retitle** setting.
+- The edit-form button does **not** auto-save; review the result and save in Stash as normal.
 - The button is injected near the edit fields instead of the native save actions.
 - On scene list pages, a **Translate Selected Scenes** button appears in the bottom-right once scene selection checkboxes are available.
 - The bulk button stays disabled until at least one scene is selected.

@@ -1,10 +1,24 @@
 name: Translate Retitle
-description: Manual helper to prepend title to details, translate details, then replace title with code.
-version: 1.1.1
+description: Prepends the title to details, translates details to English, then replaces the title with the code. Runs automatically when a scene is matched on JAVStash, or by hand from the edit form.
+version: 1.2.0
 url: https://github.com/lowgrade12/myplugins
+exec:
+  - python
+  - "{pluginDir}/translateRetitle.py"
+interface: raw
 ui:
   javascript:
     - translateRetitle.js
   csp:
     connect-src:
       - https://translate.googleapis.com
+hooks:
+  - name: Retitle after JAVStash match
+    description: When a scene matched on JAVStash still has its Japanese title, translate it into the details, set the title to the code, and add the JAV tag.
+    triggeredBy:
+      - Scene.Update.Post
+settings:
+  disableAutoRetitle:
+    displayName: Disable automatic retitle
+    description: Turn off the hook so the workflow only runs from the buttons.
+    type: BOOLEAN
