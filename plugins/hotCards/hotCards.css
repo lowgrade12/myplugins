@@ -194,14 +194,110 @@
   }
 }
 
-/* Deceased performer - darken and desaturate while preserving the earned border color */
-[data-hot-deceased] {
-  filter: brightness(0.6) saturate(0.65);
+/* Deceased performer - "angel" card: gold border, white fill with the
+   earned tier color (--hot-tier-color, set per tier by hotCards.js) glowing
+   from the middle of the info area, and twinkling sparkles over the image.
+   Cards that matched no tier have no tier color and get a plain white fill. */
+[data-hot-card][data-hot-deceased] {
+  --border-width: 0.3rem;
+  --hover-color: #ffe9a8;
+  --angel-spark: rgba(255, 236, 160, 0.8);
+  background-color: #fff !important;
+  box-shadow: 0 0 0.6em rgba(255, 236, 170, 0.55);
+}
+
+[data-hot-card][data-hot-deceased]::before {
+  background: linear-gradient(
+    45deg,
+    #fff3c4,
+    #f5c842,
+    #c9971c,
+    #fff8dc,
+    #e6b422,
+    #ffe58a,
+    #b8860b,
+    #fff3c4
+  );
+  background-size: 300% 300%;
+  animation: move 6s ease-in-out infinite;
+}
+
+[data-hot-card][data-hot-deceased]::after {
+  display: block;
+  opacity: 1;
+  filter: none;
+  background: radial-gradient(
+    ellipse 75% 45% at 50% 82%,
+    var(--hot-tier-color, #fff) 0%,
+    color-mix(in srgb, var(--hot-tier-color, #fff) 55%, #fff) 40%,
+    #fff 100%
+  );
+  animation: none;
+}
+
+/* Dark text on the light fill */
+[data-hot-card][data-hot-deceased] .card-section,
+[data-hot-card][data-hot-deceased] .card-section *,
+[data-hot-card][data-hot-deceased] .card-popovers .btn {
+  color: #2b2210 !important;
+  text-shadow: 0 0 4px rgba(255, 255, 255, 0.9);
+}
+
+/* Sparkles: two offset layers of small glints over the image, twinkling
+   out of step. Pseudo-elements only, so no React-owned nodes are touched. */
+[data-hot-card][data-hot-deceased] .thumbnail-section {
+  position: relative;
+}
+
+[data-hot-card][data-hot-deceased] .thumbnail-section::before,
+[data-hot-card][data-hot-deceased] .thumbnail-section::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  animation: angelTwinkle 2.8s ease-in-out infinite;
+}
+
+[data-hot-card][data-hot-deceased] .thumbnail-section::before {
+  background:
+    radial-gradient(circle at 42% 12%, #fff 0 1.5px, var(--angel-spark) 3px, transparent 8px),
+    radial-gradient(circle at 12% 52%, #fff 0 2.5px, var(--angel-spark) 4px, transparent 11px),
+    radial-gradient(circle at 85% 40%, #fff 0 1.5px, var(--angel-spark) 3px, transparent 8px),
+    radial-gradient(circle at 55% 90%, #fff 0 1.5px, var(--angel-spark) 3px, transparent 8px);
+  animation-delay: 1.4s;
+}
+
+[data-hot-card][data-hot-deceased] .thumbnail-section::after {
+  background:
+    radial-gradient(circle at 18% 22%, #fff 0 2.5px, var(--angel-spark) 4px, transparent 11px),
+    radial-gradient(circle at 78% 14%, #fff 0 1.5px, var(--angel-spark) 3px, transparent 8px),
+    radial-gradient(circle at 64% 58%, #fff 0 2.5px, var(--angel-spark) 4px, transparent 11px),
+    radial-gradient(circle at 30% 76%, #fff 0 1.5px, var(--angel-spark) 3px, transparent 8px),
+    radial-gradient(circle at 88% 84%, #fff 0 2.5px, var(--angel-spark) 4px, transparent 11px);
+}
+
+@keyframes angelTwinkle {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   [data-hot-card],
   [data-hot-card]::before {
     animation: none !important;
+  }
+
+  /* Keep the sparkles, just still */
+  [data-hot-card][data-hot-deceased] .thumbnail-section::before,
+  [data-hot-card][data-hot-deceased] .thumbnail-section::after {
+    animation: none !important;
+    opacity: 0.8;
   }
 }

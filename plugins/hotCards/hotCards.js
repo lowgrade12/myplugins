@@ -239,16 +239,18 @@ function createAndInsertHotCards(stashData, cardClass, config, isHome) {
         segmentParams.style,
         segmentParams.cardOptions
       );
+    }
 
-      if (isPerformerCard) {
-        if (data.death_date) {
-          // death_date present in intercepted data and is set — mark immediately
-          hotCardEl.dataset.hotDeceased = "";
-        } else if (data.death_date === undefined) {
-          // death_date not included in intercepted data — queue for batch lookup
-          deceasedCheckQueue.push({ id, element: hotCardEl });
-        }
-        // null means explicitly no death date — performer is alive, do nothing
+    // Deceased performers get the "angel" card, whether or not they matched
+    // a tier: matched cards keep their tier color in the middle of the fill,
+    // unmatched (e.g. unrated) ones get a plain white fill.
+    if (isPerformerCard) {
+      const deceased = isDeceased(id, data);
+      if (deceased) {
+        markDeceased(card, cardClass);
+      } else if (deceased === undefined) {
+        // death_date not in the intercepted data — queue for batch lookup
+        deceasedCheckQueue.push({ id, element: card, cardClass });
       }
     }
   });
@@ -257,6 +259,30 @@ function createAndInsertHotCards(stashData, cardClass, config, isHome) {
   if (deceasedCheckQueue.length > 0) {
     fetchAndApplyDeceasedStyling(deceasedCheckQueue);
   }
+}
+
+// Performer id -> has a death date, filled from intercepted data and lookups
+// so unmatched cards aren't queried again on every pass.
+const deceasedCache = new Map();
+const pendingDeceasedIds = new Set();
+
+/**
+ * true/false when known, undefined when the death date still has to be fetched.
+ */
+function isDeceased(id, data) {
+  if (data.death_date !== undefined) {
+    deceasedCache.set(id, Boolean(data.death_date));
+  }
+  return deceasedCache.get(id);
+}
+
+/**
+ * Marks a performer card as deceased. A card that matched no tier is also
+ * tagged as a hot card so it gets the base border/fill pseudo-elements.
+ */
+function markDeceased(card, cardClass) {
+  if (!card.dataset.hotCard) markHotCard(card, cardClass, "angel");
+  card.dataset.hotDeceased = "";
 }
 
 function findMatchingValueSegment(
@@ -392,9 +418,16 @@ function setHotCardStyling(card) {
     const hoverOptions = hover_opts[index] || hover_opts[0];
     const cardOptions = card_opts[index] || card_opts[0];
 
+    // Expose the tier's main color so other styles (the deceased "angel"
+    // card) can reuse it without knowing which preset produced it.
+    const tierColorStr = getTierColorString(
+      hotCardClass,
+      style[index] || style[0]
+    );
+
     // If there is only a single style, get the single color style
     if (style.length === 1 || style[index].length === 1) {
-      return getSingleColorStyle(
+      return tierColorStr + getSingleColorStyle(
         hotCardClass,
         style[index] || style[0],
         gradientOptions,
@@ -403,7 +436,7 @@ function setHotCardStyling(card) {
       );
     }
 
-    return getCustomGradientStyle(
+    return tierColorStr + getCustomGradientStyle(
       hotCardClass,
       currentStyle,
       gradientOptions,
@@ -414,6 +447,17 @@ function setHotCardStyling(card) {
 
   // Join pseudo styles to the style element
   STYLE_ELEMENT.innerHTML += pseudoElementStyles.join("");
+}
+
+/**
+ * Sets --hot-tier-color on a hot card class: a preset's hover color, a fixed
+ * color as is, or the first color of a custom gradient.
+ */
+function getTierColorString(hotCardClass, segmentStyle) {
+  const first = Array.isArray(segmentStyle) ? segmentStyle[0] : segmentStyle;
+  if (!first) return "";
+  const color = STYLES[first] ? STYLES[first].hover.color : first;
+  return `${hotCardClass} { --hot-tier-color: ${color}; }`;
 }
 
 /**
@@ -979,13 +1023,18 @@ async function graphqlQuery(query, variables = {}) {
 }
 
 /**
- * Fetches death dates for a batch of performers and applies the `hot-deceased`
- * class to the elements of those who have a death date set.
- * @param {Array<{id: string, element: HTMLElement}>} queue
+ * Fetches death dates for a batch of performers and marks the cards of those
+ * who have a death date set (see markDeceased).
+ * @param {Array<{id: string, element: HTMLElement, cardClass: string}>} queue
  */
 async function fetchAndApplyDeceasedStyling(queue) {
   if (!queue.length) return;
-  const ids = queue.map((item) => item.id);
+  // Skip ids an earlier, still-running lookup already asked for
+  const ids = [...new Set(queue.map((item) => item.id))].filter(
+    (id) => !pendingDeceasedIds.has(id)
+  );
+  if (!ids.length) return;
+  ids.forEach((id) => pendingDeceasedIds.add(id));
   try {
     const result = await graphqlQuery(
       // findPerformers' own ids argument: PerformerFilterType has no id
@@ -997,18 +1046,17 @@ async function fetchAndApplyDeceasedStyling(queue) {
       }`,
       { ids }
     );
-    const deceasedIds = new Set(
-      (result?.data?.findPerformers?.performers ?? [])
-        .filter((p) => p.death_date)
-        .map((p) => p.id)
-    );
-    queue.forEach(({ id, element }) => {
-      if (deceasedIds.has(id) && element.isConnected) {
-        element.dataset.hotDeceased = "";
+    const performers = result?.data?.findPerformers?.performers ?? [];
+    performers.forEach((p) => deceasedCache.set(p.id, Boolean(p.death_date)));
+    queue.forEach(({ id, element, cardClass }) => {
+      if (deceasedCache.get(id) && element.isConnected) {
+        markDeceased(element, cardClass);
       }
     });
   } catch (e) {
     console.error("[hotCards] Failed to fetch performer death dates:", e);
+  } finally {
+    ids.forEach((id) => pendingDeceasedIds.delete(id));
   }
 }
 
