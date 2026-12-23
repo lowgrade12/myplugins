@@ -12,6 +12,7 @@ import ratings_backup
 import report
 import state
 import stash_io
+import tier_maker
 import writer
 from stashapi import log   # stashapp-tools logging → drives Stash progress bar
 
@@ -243,9 +244,8 @@ def _hook_score_scene(stash, settings, st, scene_id, exclude_id, now,
         return 0, []
 
     scene_ratings, _ = _manual_ratings(
-        settings,
-        live_scene={scene.id: scene.rating100} if scene.rating100 is not None else {},
-        live_perf={})
+        settings, tier_maker.load(settings),
+        live_scene={scene.id: scene.rating100} if scene.rating100 is not None else {})
     sc = algorithm.score_scenes([scene], settings, now, now.strftime("%Y-%m-%d"),
                                 aff=st["affinities"], scene_ratings=scene_ratings,
                                 context=st["context"], wildcards=False,
@@ -294,7 +294,7 @@ def _hook_score_performers(stash, settings, st, performer_ids, exclude_id, now) 
         st["affinities"], settings, now,
         prior=st["perf_scenes_prior"], quantiles=st["perf_quantiles"])
     kw = ({"current_ratings": {p.id: p.rating100 for p in performers}}
-          if settings.mirror_to_rating100 else {})
+          if settings.mirrors_performers else {})
     stats = writer.write_scores(stash, "performer", scores,
                                 {p.id: p.custom_fields for p in performers}, settings,
                                 _iso_now(now), **kw)
@@ -408,15 +408,17 @@ def _run_dry(stash, settings: config.Settings) -> int:
              f"(exclude tag id={exclude_id}; ignored genders={_genders_label(ignored)}).")
 
     favorites = {p.id for p in performers if p.favorite}
+    tiers = tier_maker.load(settings)
+    log.info(f"[Restash] Tier Maker tiers as your ratings: {tier_maker.describe(tiers)}.")
     scene_ratings, perf_ratings = _manual_ratings(
-        settings,
+        settings, tiers,
         live_scene={s.id: s.rating100 for s in scenes if s.rating100 is not None},
-        live_perf={p.id: p.rating100 for p in performers if p.rating100 is not None})
+        performers=performers)
 
     champions = algorithm.champion_bonuses(performers, now, settings)
     aff = algorithm.build_affinities(scenes, now, settings, favorites, perf_ratings,
-                                     champions)
-    fitted = _fit_rating_model(scenes, settings)
+                                     champions, studio_ratings=tiers["studios"])
+    fitted = _fit_rating_model(scenes, settings, tiers["scenes"])
     log.progress(0.75)
     scene_scores = algorithm.score_scenes(scenes, settings, now, date_seed,
                                           favorites, perf_ratings, aff,
@@ -441,6 +443,7 @@ def _run_dry(stash, settings: config.Settings) -> int:
             report.format_scene_report(scene_scores, titles, top_n=30),
             report.format_performer_report(performer_scores, names, top_n=30),
             report.format_rating_model(fitted, settings.rating_model_weight),
+            report.format_tiers(tiers, scene_scores, performer_scores, titles, names),
             report.format_top30_tuning_checks(tuning_checks, DORMANT_FAVORITE_DAYS),
             report.format_watched_diagnostic(diag_rows, diag_summary, top_n=20),
             summary,
@@ -497,17 +500,21 @@ def _score_and_write(stash, settings: config.Settings, cached_aff: dict | None,
              f"ignored genders={_genders_label(ignored)}).")
 
     favorites = {p.id for p in kept_performers if p.favorite}
+    tiers = tier_maker.load(settings)
+    log.info(f"[Restash] Tier Maker tiers as your ratings: {tier_maker.describe(tiers)}.")
+    # Every performer, not just the scored ones: this is where the values the
+    # mirror left behind are recorded.
     scene_ratings, perf_ratings = _manual_ratings(
-        settings,
+        settings, tiers,
         live_scene={s.id: s.rating100 for s in kept_scenes if s.rating100 is not None},
-        live_perf={p.id: p.rating100 for p in kept_performers if p.rating100 is not None})
+        performers=performers, save=True)
 
     if cached_aff is None:
         champions = algorithm.champion_bonuses(kept_performers, now, settings)
         log.info(f"[Restash] HotOrNot champions as a taste prior: {len(champions)}.")
         aff = algorithm.build_affinities(kept_scenes, now, settings, favorites, perf_ratings,
-                                         champions)
-        fitted = _fit_rating_model(kept_scenes, settings)
+                                         champions, studio_ratings=tiers["studios"])
+        fitted = _fit_rating_model(kept_scenes, settings, tiers["scenes"])
     else:
         aff = cached_aff
         fitted = cached_fit
@@ -627,18 +634,35 @@ def _ensure_rating_backup(scene_ratings: dict, perf_ratings: dict) -> None:
                 f"'Restore Ratings' to revert.")
 
 
-def _manual_ratings(settings, *, live_scene: dict, live_perf: dict):
-    """Source the manual-rating prior as (scene_ratings, perf_ratings)."""
-    if not settings.respect_manual_ratings:
-        return {}, {}
-    if settings.mirror_to_rating100:
-        backup = ratings_backup.load_backup(ratings_backup.default_backup_path())
-        if backup is not None:
-            return dict(backup.get("scenes", {})), dict(backup.get("performers", {}))
-    return live_scene, live_perf
+def _manual_ratings(settings, tiers: dict, *, live_scene: dict, performers=(),
+                    save: bool = False):
+    """The user's own ratings as (scene_ratings, perf_ratings): native ratings when
+    they are blended in, with Tier Maker's tiers on top."""
+    scene_r, perf_r = {}, {}
+    if settings.respect_manual_ratings:
+        scene_r = live_scene
+        perf_r = {p.id: p.rating100 for p in performers if p.rating100 is not None}
+        if settings.mirror_to_rating100:
+            backup = ratings_backup.load_backup(ratings_backup.default_backup_path())
+            if backup is not None:
+                scene_r = backup.get("scenes", {})
+                perf_r = _own_performer_ratings(settings, performers, perf_r,
+                                                backup.get("performers", {}), save)
+    return {**scene_r, **tiers["scenes"]}, {**perf_r, **tiers["performers"]}
 
 
-def _fit_rating_model(scenes, settings) -> dict | None:
+def _own_performer_ratings(settings, performers, live: dict, backup: dict,
+                           save: bool) -> dict:
+    path = ratings_backup.default_mirrored_path()
+    if settings.mirrors_performers:
+        if save:   # a record from an earlier switch-off no longer holds
+            pathlib.Path(path).unlink(missing_ok=True)
+        return backup
+    return ratings_backup.own_performer_ratings(
+        live, backup, ratings_backup.mirrored_performers(performers, path, save=save))
+
+
+def _fit_rating_model(scenes, settings, tiers: dict | None = None) -> dict | None:
     """Fit the rating model on the user's own scene ratings (None when its weight
     is 0). With the rating100 mirror on, live ratings are Restash's, so the rating
     backup supplies the user's; a rating equal to a scene's stored restash_score
@@ -650,7 +674,7 @@ def _fit_rating_model(scenes, settings) -> dict | None:
         loaded = ratings_backup.load_backup(ratings_backup.default_backup_path())
         if loaded is not None:
             backup = {str(k): v for k, v in (loaded.get("scenes") or {}).items()}
-    fitted = rating_model.fit_library(scenes, backup)
+    fitted = rating_model.fit_library(scenes, backup, tiers)
     cv = fitted["cv"]
     if cv:
         log.info(f"[Restash] rating model: {fitted['n_rated']} own ratings, holdout MAE "

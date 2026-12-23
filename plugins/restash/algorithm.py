@@ -231,16 +231,23 @@ def apply_performer_priors(zscored: dict[str, float], favorites: set[str],
     manual-rating blend, then squash once with tanh. Used for the performer class
     (priors must precede the squash)."""
     champions = champions or {}
+    rated = apply_rating_prior(zscored, ratings)
     out = {}
-    for key, z in zscored.items():
+    for key, z in rated.items():
         adjusted = z
         if key in favorites:
             adjusted += cfg.favorite_affinity_bonus
         adjusted += champions.get(key, 0.0)
-        if key in ratings and ratings[key] is not None:
-            adjusted += (ratings[key] - 50) / 50.0 * 0.5
         out[key] = math.tanh(adjusted)
     return out
+
+
+def apply_rating_prior(zscored: dict[str, float],
+                       ratings: dict[str, int] | None) -> dict[str, float]:
+    """Nudge PRE-tanh z-scores by the user's own ratings: +0.5 at 100, -0.5 at 0."""
+    ratings = ratings or {}
+    return {k: z + ((ratings[k] - 50) / 50.0 * 0.5 if ratings.get(k) is not None else 0.0)
+            for k, z in zscored.items()}
 
 
 def satiation_multiplier(share: float, cfg: Settings) -> float:
@@ -329,7 +336,8 @@ def duration_sweet_spot(scenes: list[models.SceneData]) -> tuple[float | None, f
 
 def build_affinities(scenes: list[models.SceneData], now: datetime, cfg: Settings,
                      favorites: set[str], ratings: dict[str, int],
-                     champions: dict[str, float] | None = None) -> dict[str, dict]:
+                     champions: dict[str, float] | None = None,
+                     studio_ratings: dict[str, int] | None = None) -> dict[str, dict]:
     """Returns {'performers':{id:aff}, 'tags':{...}, 'studios':{...}}, each in [-1,1],
     with satiation (D2) already applied to performers and tags."""
     classes = {"performers": ("performer_ids", True), "tags": ("tag_ids", True),
@@ -354,6 +362,8 @@ def build_affinities(scenes: list[models.SceneData], now: datetime, cfg: Setting
             result[cls] = apply_performer_priors(zscores, favorites, ratings, cfg,
                                                  champions)
         else:
+            if cls == "studios":
+                zscores = apply_rating_prior(zscores, studio_ratings)
             result[cls] = {k: math.tanh(z) for k, z in zscores.items()}
 
     return apply_satiation(result, scenes, now, cfg)   # D2, performers + tags
@@ -413,7 +423,7 @@ def scene_base(scene: models.SceneData, aff: dict[str, dict],
     base = confidence * direct + (1.0 - confidence) * ingredients
 
     rating_prior = 0.0
-    if cfg.respect_manual_ratings and scene_ratings:
+    if scene_ratings:
         r = scene_ratings.get(scene.id)
         if r is not None:
             rating_prior = (r - 50) / 50.0 * cfg.scene_rating_weight

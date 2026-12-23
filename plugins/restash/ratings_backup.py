@@ -81,6 +81,51 @@ def load_backup(path: str) -> dict | None:
     return data
 
 
+# --- which live performer ratings are Restash's -------------------------------
+#
+# While performers were mirrored, their rating100 was Restash's score. Once that
+# stops, those values stay behind while restash_score moves on, so comparing the
+# two no longer tells whose a rating is. The first run after the change therefore
+# records the values Restash left; a live rating that differs from its record was
+# set by the user since (HotOrNot, Tier Maker or by hand).
+
+def default_mirrored_path() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "restash_mirrored_performers.json")
+
+
+def mirrored_performers(performers, path: str, *, save: bool) -> dict:
+    """id -> the rating100 Restash left on that performer: the record if there is
+    one, else taken from ratings that still equal the stored score (and recorded
+    when `save`)."""
+    try:
+        with open(path) as fh:
+            return {str(k): int(v) for k, v in json.load(fh).items()}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        log.warning(f"[Restash] unreadable {os.path.basename(path)} ({exc}); rebuilding it.")
+    left = {str(p.id): p.rating100 for p in performers
+            if p.rating100 is not None
+            and writer.stored_score(p.custom_fields or {}) == p.rating100}
+    if save:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(left, fh)
+        os.replace(tmp, path)
+        log.info(f"[Restash] performer ratings are no longer mirrored; noted "
+                 f"{len(left)} that Restash had set.")
+    return left
+
+
+def own_performer_ratings(live: dict, backup: dict, mirrored: dict) -> dict:
+    """The user's performer ratings: the backup, updated with every live rating
+    that isn't one Restash left behind."""
+    own = dict(backup)
+    own.update({k: v for k, v in live.items() if mirrored.get(k) != v})
+    return own
+
+
 def _restore_targets(backup_map: dict, current: dict) -> dict:
     """id -> target rating100 for a minimal restore: write each backed-up value that
     differs from the current value, and null any entity that currently has a

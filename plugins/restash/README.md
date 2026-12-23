@@ -53,7 +53,9 @@ Add this repository as a Stash plugin source:
 | Exclusion tag name | [Restash: Exclude] | Tag to exclude entities from scoring |
 | Ignored performer genders | MALE | Performers with these Stash genders are treated like the exclusion tag, without tagging them (`NONE` = ignore no one) |
 | Hide StashDB tags in Not in your library | Virtual Reality | StashDB scenes with any of these tags (by name or alias) are left out of a performer's "Not in your library" row (`NONE` = show everything) |
-| Mirror to rating100 | off | Also write score to native rating (destructive) |
+| Mirror to rating100 | off | Also write each scene's score to its native rating (destructive) |
+| Mirror performer scores too | off | With the mirror on, overwrite performers' native ratings as well. Before 0.14.0 the mirror always did |
+| Ignore Tier Maker tiers | off | Don't count Tier Maker placements as your ratings |
 | Disable other plugins before run | off | Disable all other plugins during scoring tasks |
 | Jitter period (days) | 7 | How often the ordering jitter is re-rolled (1 = daily) |
 | Minimum score change to write | 3 | Skip writes for smaller score moves; wildcard changes always write (1 = write every change) |
@@ -93,6 +95,15 @@ When used, its prediction takes **Rating model weight** of each scene's taste ("
 Only ratings you set count. A rating equal to the scene's `restash_score` is Restash's mirror and is skipped; with **Mirror to rating100** on, the rating backup supplies your ratings instead. The model is cached with the taste model, so Quick Refresh and the new-scene hook reuse it; rate more scenes and run Recompute All to refit. On a 144k-scene library the fit and its check take about half a minute.
 
 The Dry Run Report's **RATING MODEL** section shows how many ratings it learned from, its holdout mean absolute error against your average's, the share of predictions within half a star, and whether it is used.
+
+## Tier Maker and HotOrNot
+
+If [Tier Maker](https://unauthorizedworks.github.io/stash-plugins/) is installed, everything you placed on its boards counts as a rating of yours, whether or not you applied it to Stash and whatever *Blend manual ratings* is set to. Restash opens Tier Maker's database read-only and rates each item at the middle of its tier (S, 90–100, counts as 95); the order inside a tier isn't used. A tier wins over any other rating for the same item.
+
+- **Scenes** feed the rating model and nudge the scene's own score. The nudge is picked up by the next Quick Refresh, the model by the next Recompute All.
+- **Performers and studios** nudge their affinity at the next Recompute All. When the rating model is in use it takes over that part of a scene's score (all of it at weight 1), so there these tiers mainly show in performer scores.
+
+With **Mirror to rating100** on, only scenes are mirrored: performers' native ratings belong to HotOrNot, Tier Maker and you. The first scoring run after upgrading from a version that mirrored performers records the values Restash had left on them in `restash_mirrored_performers.json`. A performer rating that differs from that record is one you set since, and is learned from; the rest fall back to the rating backup.
 
 ## Hooks (automatic triggers)
 
