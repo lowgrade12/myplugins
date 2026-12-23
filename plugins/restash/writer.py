@@ -116,12 +116,13 @@ def write_scores(stash, entity: str, scored: dict, existing_custom_fields: dict,
     """Partial-write restash_* for changed entities only, in aliased batches.
     `scored` maps id → SceneScore/PerformerScore; `existing_custom_fields` maps id →
     that entity's current custom_fields (for skip-unchanged). When
-    cfg.mirror_to_rating100 is set, also writes rating100 = score and (using
+    the mirror is on for this entity type, also writes rating100 = score and (using
     `current_ratings`, id → current rating100) writes entities whose native rating
     differs from the score left stored after hysteresis (D20). Honors write_limit
     (subset-first gate). Returns {written, skipped, would_write, failed} where
     `written`/`failed` count only server-acknowledged (non-null) aliases."""
     build = scene_partial if entity == "scene" else performer_partial
+    mirror = cfg.mirror_to_rating100 if entity == "scene" else cfg.mirrors_performers
     current_ratings = current_ratings or {}
     pending = []
     skipped = 0
@@ -129,7 +130,7 @@ def write_scores(stash, entity: str, scored: dict, existing_custom_fields: dict,
         partial = build(score, now_iso)
         existing = existing_custom_fields.get(eid) or {}
         need = needs_write(existing, partial, cfg.min_score_change)
-        if not need and cfg.mirror_to_rating100:
+        if not need and mirror:
             # The score held back by hysteresis is what stays stored, so the
             # mirrored rating only needs to match that.
             need = current_ratings.get(eid) != stored_score(existing)
@@ -137,7 +138,7 @@ def write_scores(stash, entity: str, scored: dict, existing_custom_fields: dict,
             skipped += 1
             continue
         inp = {"id": str(eid), "custom_fields": {"partial": partial}}
-        if cfg.mirror_to_rating100:
+        if mirror:
             inp["rating100"] = int(score.restash_score)
         pending.append(inp)
 

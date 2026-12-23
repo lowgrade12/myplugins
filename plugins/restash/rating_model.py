@@ -262,11 +262,14 @@ def content_term(model: dict, scene: models.SceneData) -> float:
     return max(-1.0, min(1.0, (predict(model, scene) - model["rated_mean"]) / 2.0))
 
 
-def fit_library(scenes: list[models.SceneData], backup: dict | None = None) -> dict:
-    """Fit on every own rating in `scenes` and check it on held-out ones. The
+def fit_library(scenes: list[models.SceneData], backup: dict | None = None,
+                tiers: dict | None = None) -> dict:
+    """Fit on every own rating in `scenes` and check it on held-out ones. `tiers`
+    (Tier Maker placements as ratings) win over a rating for the same scene. The
     result is cached in restash_state.json; `usable` says whether scoring uses it
     (only once it predicts held-out ratings better than the user's average)."""
-    rated, watched = build_samples(scenes, own_scene_ratings(scenes, backup))
+    rated, watched = build_samples(
+        scenes, {**own_scene_ratings(scenes, backup), **(tiers or {})})
     model = fit(rated, watched)
     model["cv"] = cross_validate(rated, watched, full=model)
     model["usable"] = beats_baseline(model["cv"])

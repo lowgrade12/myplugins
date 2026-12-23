@@ -110,6 +110,23 @@ def format_rating_model(fitted: dict | None, weight: float) -> str:
     return "\n".join(lines)
 
 
+def format_tiers(tiers: dict, scene_scores: dict, performer_scores: dict,
+                 titles: dict[str, str], names: dict[str, str]) -> str:
+    """What each Tier Maker placement counts as, next to the score it ended up with."""
+    lines = ["=== TIER MAKER (your tiers, read as ratings) ==="]
+    if not any(tiers.values()):
+        lines.append("no tiers found")
+        return "\n".join(lines)
+    for kind, scores, labels in (("scenes", scene_scores, titles),
+                                 ("performers", performer_scores, names)):
+        lines.append(f"{kind}: {len(tiers[kind])}")
+        for key, rating in sorted(tiers[kind].items(), key=lambda kv: -kv[1])[:30]:
+            score = scores[key].restash_score if key in scores else "not scored"
+            lines.append(f"  rated {rating:3d} -> score {score}  {labels.get(key, key)}")
+    lines.append(f"studios: {len(tiers['studios'])} (nudge the studio affinity)")
+    return "\n".join(lines)
+
+
 def format_summary(n_scenes: int, n_performers: int, would_write: int,
                    skipped: int) -> str:
     return ("=== DRY RUN SUMMARY ===\n"

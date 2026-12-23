@@ -106,6 +106,7 @@ venv.bak/
 .restash_running.lock
 .restash_disabled_plugins.json
 plugins/restash/restash_state.json
+plugins/restash/restash_mirrored_performers.json
 plugins/restash/restash_dry_run.txt
 plugins/restash/restash_ratings_backup*.json
 

@@ -1,5 +1,6 @@
 import json
 import random
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,7 @@ import ratings_backup  # noqa: E402
 import restash  # noqa: E402
 import state  # noqa: E402
 import stash_io  # noqa: E402
+import tier_maker  # noqa: E402
 import writer  # noqa: E402
 
 
@@ -149,11 +151,15 @@ class TempPathsMixin:
         tmp = Path(self._tmp.name)
         self.state_path = str(tmp / "restash_state.json")
         self.disabled_path = tmp / ".restash_disabled_plugins.json"
+        self.tier_db = None
         patches = [
             mock.patch.object(state, "default_state_path", lambda: self.state_path),
             mock.patch.object(restash, "_disabled_plugins_path", lambda: self.disabled_path),
             mock.patch.object(ratings_backup, "default_backup_path",
                               lambda: str(tmp / "restash_ratings_backup.json")),
+            mock.patch.object(ratings_backup, "default_mirrored_path",
+                              lambda: str(tmp / "restash_mirrored_performers.json")),
+            mock.patch.object(tier_maker, "find_database", lambda *a: self.tier_db),
             mock.patch.object(restash, "PLUGIN_ID", "restash"),
             mock.patch.object(restash, "_dry_run_report_path",
                               lambda: tmp / "restash_dry_run.txt"),
@@ -630,6 +636,181 @@ class RatingModelPipelineTest(TempPathsMixin, unittest.TestCase):
         self.assertIsNone(state.load_state(self.state_path)["rating_model"])
         comp = json.loads(stash.scenes["1"]["custom_fields"]["restash_components"])
         self.assertIsNone(comp["rating_pred"])
+
+
+TIERS = [{"id": "S", "low": 90}, {"id": "A", "low": 80}, {"id": "F", "low": 1}]
+
+
+def _tier_db(folder, placements, inactive=(), version=1):
+    """A Tier Maker database holding {kind: {item: tier}}."""
+    path = Path(folder) / "tier-maker.sqlite3"
+    db = sqlite3.connect(path)
+    db.executescript(f"""
+        CREATE TABLE boards(kind TEXT PRIMARY KEY, rev INTEGER, tiers TEXT, history TEXT);
+        CREATE TABLE placements(kind TEXT, item TEXT, tier TEXT, pos INTEGER);
+        CREATE TABLE inactive_placements(kind TEXT, item TEXT);
+        CREATE VIEW active_placements AS SELECT p.* FROM placements p WHERE NOT EXISTS (
+          SELECT 1 FROM inactive_placements i WHERE i.kind=p.kind AND i.item=p.item);
+        PRAGMA user_version={version};""")
+    for kind in tier_maker.KINDS:
+        db.execute("INSERT INTO boards VALUES(?,0,?,'[]')", (kind, json.dumps(TIERS)))
+        db.executemany("INSERT INTO placements VALUES(?,?,?,0)",
+                       [(kind, i, t) for i, t in placements.get(kind, {}).items()])
+    db.executemany("INSERT INTO inactive_placements VALUES(?,?)", inactive)
+    db.commit()
+    db.close()
+    return path
+
+
+class TierMakerReadTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.cfg = config.Settings()
+
+    def test_middle_of_each_tier_without_inactive_items(self):
+        db = _tier_db(self.tmp, {"scenes": {"1": "S", "2": "A", "3": "F", "4": "S"},
+                                 "studios": {"9": "gone"}}, inactive=[("scenes", "4")])
+        before = db.read_bytes()
+        got = tier_maker.load(self.cfg, db)
+        self.assertEqual(got["scenes"], {"1": 95, "2": 84, "3": 40})
+        self.assertEqual(got["studios"], {})
+        self.assertEqual(db.read_bytes(), before)
+
+    def test_reads_wal_database_idle_and_in_use(self):
+        path = _tier_db(self.tmp, {"scenes": {"1": "S"}})
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.close()
+        self.assertEqual(tier_maker.load(self.cfg, path)["scenes"], {"1": 95})
+        self.assertEqual([p.name for p in self.tmp.iterdir()], [path.name])
+        db = sqlite3.connect(path)   # Tier Maker open, newest placement only in the log
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO placements VALUES('scenes','2','A',0)")
+        db.commit()
+        self.assertEqual(tier_maker.load(self.cfg, path)["scenes"], {"1": 95, "2": 84})
+
+    def test_off_missing_unsupported_or_broken_is_empty(self):
+        empty = {k: {} for k in tier_maker.KINDS}
+        db = _tier_db(self.tmp, {"scenes": {"1": "S"}})
+        self.assertEqual(tier_maker.load(config.Settings(ignore_tier_maker=True), db), empty)
+        self.assertEqual(tier_maker.load(self.cfg, self.tmp / "nope.sqlite3"), empty)
+        db.unlink()
+        self.assertEqual(tier_maker.load(
+            self.cfg, _tier_db(self.tmp, {"scenes": {"1": "S"}}, version=2)), empty)
+        db.write_bytes(b"not a database, but long enough to be read as one" * 40)
+        self.assertEqual(tier_maker.load(self.cfg, db), empty)
+
+    def test_found_beside_restash_or_one_folder_down(self):
+        self.assertIsNone(tier_maker.find_database(self.tmp))
+        nested = self.tmp / "source" / "stash-tier-maker" / "data"
+        nested.mkdir(parents=True)
+        (nested / "tier-maker.sqlite3").touch()
+        self.assertEqual(tier_maker.find_database(self.tmp), nested / "tier-maker.sqlite3")
+
+
+class TierMakerScoringTest(TempPathsMixin, unittest.TestCase):
+    def affinities(self):
+        return state.load_state(self.state_path)["affinities"]
+
+    def test_tiers_nudge_performers_and_studios(self):
+        stash = FakeStash()
+        self.run_task(stash, "full")
+        plain = self.affinities()
+        self.tier_db = _tier_db(self._tmp.name, {"performers": {"3": "S", "4": "F"},
+                                                 "studios": {"1": "S", "2": "F"}})
+        self.run_task(stash, "full")
+        tiered = self.affinities()
+        for cls, up, down in (("performers", "3", "4"), ("studios", "1", "2")):
+            self.assertGreater(tiered[cls][up], plain[cls][up])
+            self.assertLess(tiered[cls][down], plain[cls][down])
+        self.assertAlmostEqual(tiered["studios"]["3"], plain["studios"]["3"])
+
+    def test_scene_tier_counts_at_next_refresh(self):
+        stash = FakeStash()
+        self.run_task(stash, "full")
+        self.tier_db = _tier_db(self._tmp.name, {"scenes": {"5": "S"}})
+        self.run_task(stash, "refresh")
+        comp = json.loads(stash.scenes["5"]["custom_fields"]["restash_components"])
+        self.assertEqual(comp["rating_prior"], 0.45)
+
+    def test_tiers_feed_the_rating_model_and_win_over_the_backup(self):
+        stash = FakeStash(n_scenes=200, n_performers=10)
+        tier = lambda sc: "S" if int(sc["performers"][0]["id"]) > 5 else "F"  # noqa: E731
+        self.tier_db = _tier_db(self._tmp.name, {
+            "scenes": {sid: tier(sc) for sid, sc in stash.scenes.items()}})
+        ratings_backup.write_backup(ratings_backup.default_backup_path(),
+                                    scenes={sid: 50 for sid in stash.scenes},
+                                    performers={}, written_at="", rotate=False)
+        _run_with(self, stash, "full", mirrorToRating100=True)
+        fitted = state.load_state(self.state_path)["rating_model"]
+        self.assertEqual(fitted["n_rated"], 200)
+        self.assertTrue(fitted["usable"])
+
+    def test_dry_run_lists_tiers(self):
+        self.tier_db = _tier_db(self._tmp.name, {"scenes": {"5": "S"}, "studios": {"1": "A"}})
+        self.run_task(FakeStash(), "dry")
+        text = restash._dry_run_report_path().read_text()
+        self.assertRegex(text, r"rated  95 -> score \d+  S5")
+        self.assertIn("studios: 1 ", text)
+
+
+def _run_with(case, stash, mode, **plugin_config):
+    with mock.patch.object(stash_io, "connect", lambda conn: stash):
+        case.assertEqual(restash.run({"args": {"mode": mode}, "server_connection": {},
+                                      "plugin_config": plugin_config}), 0)
+
+
+class PerformerMirrorTest(TempPathsMixin, unittest.TestCase):
+    def ratings(self, stash):
+        return {k: p["rating100"] for k, p in stash.performers.items()}
+
+    def test_mirror_leaves_performers_alone_unless_asked(self):
+        stash = FakeStash()
+        for p in stash.performers.values():
+            p["rating100"] = 42
+        _run_with(self, stash, "full", mirrorToRating100=True)
+        self.assertEqual(set(self.ratings(stash).values()), {42})
+        for sc in stash.scenes.values():
+            self.assertEqual(sc["rating100"], int(sc["custom_fields"]["restash_score"]))
+        _run_with(self, stash, "full", mirrorToRating100=True, mirrorPerformerRatings=True)
+        for p in stash.performers.values():
+            self.assertEqual(p["rating100"], int(p["custom_fields"]["restash_score"]))
+
+    def test_only_ratings_changed_since_the_mirror_are_learned_from(self):
+        stash = FakeStash()
+        stash.performers["1"]["rating100"] = 77          # the user's, goes to the backup
+        on = {"mirrorToRating100": True, "respectManualRatings": True}
+        _run_with(self, stash, "full", mirrorPerformerRatings=True, **on)
+        stash.performers["2"]["rating100"] += 3          # a HotOrNot match after the run
+
+        seen = []
+        real = algorithm.build_affinities
+        def spy(scenes, now, cfg, favorites, ratings, *a, **k):
+            seen.append(ratings)
+            return real(scenes, now, cfg, favorites, ratings, *a, **k)
+        with mock.patch.object(algorithm, "build_affinities", spy):
+            _run_with(self, stash, "full", **on)
+            left = self.ratings(stash)
+            # scores move on while the ratings Restash left stay behind
+            for p in stash.performers.values():
+                p["custom_fields"]["restash_score"] = 1
+            stash.performers["3"]["rating100"] += 5
+            _run_with(self, stash, "full", **on)
+        self.assertEqual(seen[0], {"1": 77, "2": left["2"]})
+        self.assertEqual(seen[1], {"1": 77, "2": left["2"], "3": left["3"] + 5})
+
+    def test_dry_run_records_nothing(self):
+        stash = FakeStash()
+        on = {"mirrorToRating100": True, "respectManualRatings": True}
+        _run_with(self, stash, "full", mirrorPerformerRatings=True, **on)
+        _run_with(self, stash, "dry", **on)
+        self.assertFalse(Path(ratings_backup.default_mirrored_path()).exists())
+        _run_with(self, stash, "full", **on)
+        self.assertTrue(Path(ratings_backup.default_mirrored_path()).exists())
+        _run_with(self, stash, "full", mirrorPerformerRatings=True, **on)
+        self.assertFalse(Path(ratings_backup.default_mirrored_path()).exists())
 
 
 class IgnoredGendersTest(TempPathsMixin, unittest.TestCase):

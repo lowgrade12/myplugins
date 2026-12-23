@@ -1,6 +1,6 @@
 name: Restash
 description: Computes a freshness score for scenes and performers into custom fields.
-version: 0.13.1
+version: 0.14.0
 url: https://github.com/lowgrade12/myplugins
 exec:
   - python
@@ -34,7 +34,9 @@ settings:
   excludeTagName:       { displayName: Exclusion tag name, type: STRING, description: "Entities carrying this tag are dropped from scoring. Leave blank for the default ([Restash: Exclude])." }
   ignoredGenders:       { displayName: Ignored performer genders, type: STRING, description: "Performers with these Stash genders are treated like the exclusion tag (not scored; existing Restash fields cleared), without adding any tag. Comma-separated: MALE, FEMALE, TRANSGENDER_MALE, TRANSGENDER_FEMALE, INTERSEX, NON_BINARY. NONE ignores no one. Leave blank for the default (MALE)." }
   missingHiddenTags:    { displayName: "Hide StashDB tags in Not in your library", type: STRING, description: "StashDB scenes carrying any of these tags (matched by tag name or alias, case-insensitive) never show in a performer's Not in your library row. Comma-separated. NONE shows everything. Leave blank for the default (Virtual Reality)." }
-  mirrorToRating100:    { displayName: "Also mirror score to rating100 (destructive)", type: BOOLEAN, description: "If on, each entity's Restash score is ALSO written to native rating100 (enables the in-app 'Rating, descending' sort). OVERWRITES manual ratings; a backup is auto-created first and can be reverted with 'Restore Ratings'. Default off." }
+  mirrorToRating100:    { displayName: "Also mirror score to rating100 (destructive)", type: BOOLEAN, description: "If on, each scene's Restash score is ALSO written to native rating100 (enables the in-app 'Rating, descending' sort). OVERWRITES manual scene ratings (performers only with 'Mirror performer scores too'); a backup is auto-created first and can be reverted with 'Restore Ratings'. Default off." }
+  mirrorPerformerRatings: { displayName: "Mirror performer scores too", type: BOOLEAN, description: "Only matters with the rating100 mirror on. Off (default): performers keep the ratings HotOrNot, Tier Maker or you give them, and Restash learns from those. On: their rating100 is overwritten with the Restash score as well." }
+  ignoreTierMaker:      { displayName: Ignore Tier Maker tiers, type: BOOLEAN, description: "Off (default): scenes, performers and studios you placed in Tier Maker count as your own ratings, each at the middle of its tier. Restash only reads Tier Maker's data." }
   disablePluginsBeforeRun: { displayName: "Disable other plugins before run", type: BOOLEAN, description: "If on, all other enabled plugins will be disabled before Restash runs, then re-enabled after. Prevents interference from other plugins during scoring. Default off." }
   jitterPeriodDays:     { displayName: Jitter period (days), type: NUMBER, description: "How often the small random ordering jitter is re-rolled. Longer periods mean far fewer score writes between re-rolls; 1 re-rolls daily. Leave blank for the default (7)." }
   hideMissingRow:       { displayName: "Hide 'Not in your library' on performer pages", type: BOOLEAN, description: "Off (default): performer pages list the performer's StashDB scenes you don't have, ranked by the score Restash would give them, with a Whisparr button when Whisparr Update is enabled. Needs a StashDB stash-box with an API key." }

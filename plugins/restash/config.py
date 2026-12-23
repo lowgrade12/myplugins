@@ -13,6 +13,8 @@ _PLUGIN_KEY_MAP = {
     "wildcardPoolHigh": "wildcard_pool_high",
     "respectManualRatings": "respect_manual_ratings",
     "mirrorToRating100": "mirror_to_rating100",
+    "mirrorPerformerRatings": "mirror_performer_ratings",
+    "ignoreTierMaker": "ignore_tier_maker",
     "excludeTagName": "exclude_tag_name",
     "ignoredGenders": "ignored_genders",
     "missingHiddenTags": "missing_hidden_tags",
@@ -43,6 +45,11 @@ class Settings:
     wildcard_top_rank: int = 50
     respect_manual_ratings: bool = False
     mirror_to_rating100: bool = False
+    # With the mirror on, performers' rating100 is left to HotOrNot, Tier Maker and
+    # the user unless this is on too.
+    mirror_performer_ratings: bool = False
+    # Tier Maker placements count as the user's own ratings (tier_maker.py).
+    ignore_tier_maker: bool = False
     exclude_tag_name: str = "[Restash: Exclude]"
     # Performers of these Stash genders are treated like the exclude tag
     # (comma-separated GenderEnum values; NONE disables).
@@ -123,6 +130,10 @@ class Settings:
         empty list hides nothing."""
         out = {part.strip().lower() for part in str(self.missing_hidden_tags).split(",")}
         return frozenset(out - {"", "none"})
+
+    @property
+    def mirrors_performers(self) -> bool:
+        return self.mirror_to_rating100 and self.mirror_performer_ratings
 
     @classmethod
     def from_plugin_settings(cls, plugin_cfg: dict | None) -> "Settings":

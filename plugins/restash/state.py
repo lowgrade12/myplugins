@@ -20,7 +20,11 @@ BASE_AFFECTING_FIELDS = (
     "ingredient_w_quality", "satiation_threshold", "satiation_floor",
     "satiation_window_days", "respect_manual_ratings", "favorite_affinity_bonus",
     "perf_scenes_shrinkage_k", "scene_rating_weight", "rating_model_weight",
-    "champion_affinity_bonus", "champion_half_life_days",
+    "champion_affinity_bonus", "champion_half_life_days", "ignore_tier_maker",
+    # Not a taste input as such, but it decides which performer ratings are the
+    # user's. Listing it also keeps the hooks from re-scoring performers before the
+    # first full run has told their mirrored ratings apart (ratings_backup.py).
+    "mirror_to_rating100", "mirror_performer_ratings",
 )
 
 
