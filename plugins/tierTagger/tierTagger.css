@@ -1,0 +1,50 @@
+.tier-tagger-bar {
+  align-items: center;
+  background: #30404d;
+  border: 1px solid #5c7080;
+  border-radius: 6px;
+  bottom: 4.5rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  color: #f5f8fa;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  left: 50%;
+  max-width: calc(100vw - 1rem);
+  padding: 0.5rem 0.75rem;
+  position: fixed;
+  transform: translateX(-50%);
+  width: max-content;
+  z-index: 1030;
+}
+
+.tier-tagger-tiers {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: center;
+}
+
+.tier-tagger-tier {
+  border: 0;
+  border-radius: 4px;
+  color: #10161a;
+  font-weight: 700;
+  min-height: 2.25rem;
+  min-width: 2.5rem;
+  padding: 0 0.6rem;
+}
+
+.tier-tagger-tier:hover {
+  filter: brightness(1.15);
+}
+
+.tier-tagger-tier:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.tier-tagger-error {
+  color: #ff9d9d;
+}
