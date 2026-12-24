@@ -1,41 +1,36 @@
 # Tier Tagger
 
 Bulk placement for [Tier Maker](https://github.com/UnauthorizedWorks/stash-plugins),
-which only places one item at a time. Tag scenes, performers or studios with a tier,
-run a task, and they are added to that tier.
+which only places one item at a time.
 
-Needs Tier Maker installed and enabled (written against 0.2.0-beta.1), and
+Needs Tier Maker installed and enabled (written against 0.2.0-beta.1), Stash 0.32, and
 `stashapp-tools` for Python.
 
 ## Use
 
-1. Run **Create tier tags** once. It makes one tag per tier: `Tier S`, `Tier A`, and so on.
-   Run it again if you rename or add tiers.
-2. In Stash, select items, choose Edit, and add one of the tags.
-3. Optional: run **Preview tier placements** and read the log.
-4. Run **Place tagged items**. Reload any open Tier Maker page afterwards.
+1. On a scene, performer or studio list, select cards. A bar with your tiers appears.
+2. Click a tier. The cards are added to the bottom of it, in the order you selected
+   them, and are deselected.
 
-Items go to the bottom of the tier, in ID order, and lose the tag once they are placed.
+Cards already in the tier you clicked keep their position. Cards in a different tier stay
+there and stay selected, with a button to move them.
 
-| Item | What happens |
-|---|---|
-| Already in the tagged tier | Position kept, tag removed |
-| Already in a different tier | Left alone and keeps its tag, unless **Move items that already have a tier** is on |
-| Has two or more tier tags | Skipped, listed in the log |
-| Tag matches no tier on that board | Skipped, listed in the log |
+Reload the page to update Tier Maker's badges on the cards and any open tier board.
 
-If a run stops partway, run it again; it carries on with whatever is still tagged.
+Nothing is edited in Stash: no tags, no ratings. Other plugins that react to scene,
+performer or studio updates therefore don't run. Restash reads the tiers directly at its
+next run; to write ratings from tiers, use **Review ratings** in Tier Maker.
 
-## Ratings
+## Coming from 1.x
 
-Stash ratings are not changed. Restash reads the tiers directly at its next run. To
-write ratings from tiers, use **Review ratings** in Tier Maker.
+Version 1 used tags named `Tier S`, `Tier A` and so on. They are no longer used and can
+be deleted.
 
 ## Undo
 
-Tier Maker's own Undo reaches back 60 moves. For anything larger, each run that places
-items first saves a copy of Tier Maker's data in this plugin's `backups` folder (the
-latest 10 are kept). To go back:
+Tier Maker's own Undo reaches back 60 moves. For anything larger, this plugin copies Tier
+Maker's data to its `backups` folder before adding items, at most every 10 minutes, and
+keeps the latest 10. To go back:
 
 1. Stop Stash.
 2. In `stash-tier-maker/data`, move `tier-maker.sqlite3` and any `-wal` and `-shm`

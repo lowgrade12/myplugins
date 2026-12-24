@@ -1,26 +1,13 @@
 name: Tier Tagger
-description: Places scenes, performers and studios in Tier Maker tiers in bulk, from tags such as "Tier B".
-version: 1.0.0
+description: Adds selected scenes, performers and studios to Tier Maker tiers in bulk, without editing them in Stash.
+version: 2.0.0
 url: https://github.com/lowgrade12/myplugins
 exec:
   - python
   - "{pluginDir}/tierTagger.py"
 interface: raw
-tasks:
-  - name: Create tier tags
-    description: Create one tag per Tier Maker tier (Tier S, Tier A, ...). Existing tags are left alone.
-    defaultArgs:
-      mode: create_tags
-  - name: Preview tier placements
-    description: Log what "Place tagged items" would do, without changing anything.
-    defaultArgs:
-      mode: preview
-  - name: Place tagged items
-    description: Back up Tier Maker's data, add every item with a tier tag to the bottom of that tier, then remove the tag from it.
-    defaultArgs:
-      mode: place
-settings:
-  moveExisting:
-    displayName: Move items that already have a tier
-    description: Off (default) - an item already in a different tier stays there and keeps its tag, so you can see it. On - the tag moves it.
-    type: BOOLEAN
+ui:
+  javascript:
+    - tierTagger.js
+  css:
+    - tierTagger.css
