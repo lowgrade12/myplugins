@@ -1,4 +1,5 @@
 import importlib.util
+import random
 import sqlite3
 import sys
 import tempfile
@@ -157,8 +158,18 @@ class FakeLibrary(FakeStash):
         assert kind == "performers"
         if op == "library":
             assert a == {"view": "all", "snapshot": True}
-            return {"snapshot": {"tiers": self.tiers, "rows": {
+            return {"snapshot": {"rev": self.rev, "tiers": self.tiers, "rows": {
                 t["id"]: [i for i, p in self.placed.items() if p == t["id"]] for t in self.tiers}}}
+        if op == "placeAt":
+            # self.placed is in board order: put the item right above its anchor.
+            anchor, item = a.pop("anchor"), a["item"]
+            result = super().tier_maker("setTier", "scenes", **a)
+            tier = self.placed.pop(item)
+            assert anchor is None or self.placed[anchor] == tier
+            order = list(self.placed.items())
+            at = len(order) if anchor is None else [i for i, _ in order].index(anchor)
+            self.placed = dict(order[:at] + [(item, tier)] + order[at:])
+            return result
         return super().tier_maker(op, "scenes", **a)
 
 
@@ -175,8 +186,45 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.rows({"1": ("S", 100, 5), "2": ("S", 90, 5), "3": ("A", 89, 5), "4": ("A", 80, 5),
                                     "5": ("B", 79, 5), "6": ("B", 1, 5)}), [])
 
-    def test_ignores_unrated_unranked_and_never_battled(self):
-        self.assertEqual(self.rows({"1": ("S", None, 5), "2": (None, 50, 5), "3": ("S", 50, None), "4": ("S", 50, 0)}), [])
+    def test_ignores_unrated_and_unranked(self):
+        self.assertEqual(self.rows({"1": ("S", None, 5), "2": (None, 50, 5)}), [])
+
+    def test_never_battled_are_listed_with_no_battles(self):
+        rows = tt.Sync(FakeLibrary({"3": ("S", 50, None), "4": ("S", 49, 0)})).mismatches()
+        self.assertEqual([(r["id"], r["battles"]) for r in rows], [("3", 0), ("4", 0)])
+
+    def order_in_a(self, performers, items):
+        stash = FakeLibrary(performers)
+        self.assertNotIn("error", tt.Sync(stash).run(items, lambda: None))
+        return [i for i, t in stash.placed.items() if t == "id-A"]
+
+    def test_placed_by_rating_below_equals(self):
+        self.assertEqual(self.order_in_a(
+            {"1": ("A", 88, 1), "2": ("A", 85, 1), "3": ("A", 81, 1),
+             "4": ("S", 85, 0), "5": ("S", 89, 0), "6": ("S", 80, 0)}, ["6", "4", "5"]),
+            ["5", "1", "2", "4", "3", "6"])
+
+    def test_members_outside_the_tier_do_not_affect_the_spot(self):
+        # 7 and 8 were left behind by a cutoff change; 5 belongs with 1 and 2.
+        self.assertEqual(self.order_in_a(
+            {"7": ("A", 70, 0), "8": ("A", 60, 0), "1": ("A", 89, 1), "2": ("A", 84, 1), "5": ("S", 86, 0)}, ["5"]),
+            ["7", "8", "1", "5", "2"])
+
+    def test_order_made_by_hand_is_kept(self):
+        self.assertEqual(self.order_in_a(
+            {"1": ("A", 81, 1), "2": ("A", 89, 1), "3": ("A", 87, 1), "4": ("A", 83, 1), "5": ("S", 85, 0)}, ["5"]),
+            ["1", "2", "3", "5", "4"])
+
+    def test_board_changed_midway_is_read_again(self):
+        stash = FakeLibrary({"1": ("S", 88, 0), "2": ("S", 85, 0)})
+
+        def someone_else(_item):
+            stash.before_set = lambda _item: None
+            stash.rev += 1
+            stash.placed["2"] = "id-A"
+        stash.before_set = someone_else
+        out = tt.Sync(stash).run(["1", "2"], lambda: None)
+        self.assertEqual(out, {"placed": ["1"], "same": ["2"], "kept": []})
 
     def test_unreadable_stats_count_as_no_battles(self):
         for stats in (None, "nonsense", "[]", "{}", 5):
@@ -200,6 +248,51 @@ class SyncTests(unittest.TestCase):
         stash = FakeLibrary({"1": ("S", 85, 9), "2": ("S", 50, 9)})
         self.assertEqual(tt.Sync(stash).run(["1", "2"], broken)["error"], "disk full")
         self.assertEqual(stash.order, [])
+
+
+class OrderTests(unittest.TestCase):
+    PERFORMERS = {"1": ("A", 81, 0), "2": ("A", 89, 1), "3": ("A", 85, 1), "4": ("A", None, 0),
+                  "5": ("A", 85, 0), "6": ("S", 95, 2), "7": ("S", 99, 0)}
+
+    def test_sorts_each_tier_with_the_fewest_moves(self):
+        stash, backups = FakeLibrary(self.PERFORMERS), []
+        self.assertEqual(tt.Sync(stash).out_of_order(), 2)
+        out = tt.Sync(stash).order(50, lambda: backups.append(list(stash.order)))
+        self.assertEqual(out, {"moved": 2, "left": 0})
+        self.assertEqual(backups, [[]])
+        self.assertEqual([i for i, t in stash.placed.items() if t == "id-S"], ["7", "6"])
+        self.assertEqual([i for i, t in stash.placed.items() if t == "id-A" and i != "4"], ["2", "3", "5", "1"])
+
+    def test_nothing_to_do_makes_no_backup(self):
+        self.assertEqual(tt.Sync(FakeLibrary({"1": ("S", 95, 0), "2": ("S", 95, 0)})).order(50, self.fail),
+                         {"moved": 0, "left": 0})
+
+    def test_random_boards_in_small_steps(self):
+        rng = random.Random(7)
+        for _ in range(60):
+            stash = FakeLibrary({str(i): (rng.choice("SAB"), rng.choice([None, *range(70, 100)]), 0) for i in range(40)})
+            tiers, left = dict(stash.placed), tt.Sync(stash).out_of_order()
+            while left:
+                out = tt.Sync(stash).order(3, lambda: None)
+                self.assertNotIn("error", out)
+                self.assertLessEqual(out["left"], left - out["moved"])
+                self.assertTrue(out["moved"])
+                left = out["left"]
+            self.assertEqual(stash.placed, tiers)
+            for tier in "SAB":
+                ratings = [stash.performers[i][1] for i, t in stash.placed.items() if t == f"id-{tier}"]
+                ratings = [r for r in ratings if r]
+                self.assertEqual(ratings, sorted(ratings, reverse=True))
+
+    def test_gives_up_when_the_board_keeps_changing(self):
+        stash = FakeLibrary(self.PERFORMERS)
+
+        def always(_item):
+            stash.rev += 1
+        stash.before_set = always
+        out = tt.Sync(stash).order(50, lambda: None)
+        self.assertIn("keeps changing", out["error"])
+        self.assertEqual((out["moved"], out["left"]), (0, 2))
 
 
 class BackupTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 Bulk placement for [Tier Maker](https://github.com/UnauthorizedWorks/stash-plugins),
 which only places one item at a time.
 
-Needs Tier Maker installed and enabled (written against 0.2.0-beta.1), Stash 0.32, and
+Needs Tier Maker 0.2.1 installed and enabled, Stash 0.32, and
 `stashapp-tools` for Python.
 
 ## Use
@@ -26,12 +26,21 @@ their tier's range. Untick anyone you want to leave, then click **Move**.
 Two limits keep small swings out of the list: at least 3 battles in total, and a rating at
 least 2 points (0.2 on the decimal scale) outside the tier. Both can be changed on the page.
 
-Moved performers go to the bottom of the new tier, highest rating first. Their ratings
-stay as HotOrNot left them. Someone with battles whose rating you changed by hand is
+Changing a tier's cutoffs in Tier Maker doesn't move anyone. To bring everyone in line
+with the new cutoffs, also tick **Include performers with no battles**, and set the two
+limits to 1. The limits don't apply to performers without battles.
+
+Moved performers are placed by rating within the new tier. Nobody else's position changes,
+and no ratings change. Someone with battles whose rating you changed by hand is
 listed too, since Stash doesn't record what changed a rating.
 
-Sync before using **Review ratings** in Tier Maker with "Include changes to existing
-ratings" ticked: that writes ratings from the tiers and replaces the battle results.
+**Put tiers in rating order** sorts every tier by rating, highest first. Performers with
+equal ratings keep their order, and nobody changes tier. It replaces any order you made
+by hand, and only shows when someone is out of order.
+
+Do both before using **Review ratings** in Tier Maker with "Include changes to existing
+ratings" ticked: that writes ratings from the tier and the position in it, replacing the
+battle results.
 
 ## What it doesn't touch
 
