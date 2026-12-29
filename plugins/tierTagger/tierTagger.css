@@ -73,3 +73,9 @@
 .tier-tagger-scroll {
   overflow-x: auto;
 }
+
+.tier-tagger-check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}

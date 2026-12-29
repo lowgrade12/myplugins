@@ -1,8 +1,8 @@
 """Tier Tagger: bulk placement for Tier Maker.
 
 tierTagger.js calls this with the cards selected in a Stash list, or from the page
-that moves performers whose HotOrNot rating left their tier. Every change goes through
-Tier Maker's own "setTier" operation, the one its tier picker uses on detail pages.
+that moves performers whose rating left their tier. Every change goes through Tier
+Maker's own operations, "setTier" and "placeAt", the ones its detail pages use.
 Nothing in Stash is edited, so no other plugin's update hooks run, and Tier Maker's
 database is only read, to back it up.
 """
@@ -10,6 +10,7 @@ import json
 import sqlite3
 import sys
 import time
+from bisect import bisect_right
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ KINDS = ("scenes", "performers", "studios")
 KEEP_BACKUPS = 10
 BACKUP_EVERY = 600   # seconds; clicks in quick succession share one backup
 STALE = "The board changed"
+ORDER_CHUNK = 50     # moves per call, so the page can show progress
 
 HERE = Path(__file__).resolve().parent
 
@@ -90,62 +92,166 @@ class Placer:
 
 
 class Sync:
-    """Performers whose rating, changed by HotOrNot battles, no longer fits their tier."""
+    """Performers whose rating no longer fits their tier, after HotOrNot battles or
+    after the tier's own cutoffs were changed."""
 
     KIND = "performers"
 
     def __init__(self, stash):
         self.stash = stash
         self.placer = Placer(stash, self.KIND, None)
+        self.load()
 
-    def mismatches(self, only=None):
-        """[{id, name, disambiguation, from, to, tier, rating, past, battles, last}],
-        highest rating first. `past` is how many points the rating is outside the tier."""
+    def load(self):
         # A plain read of the whole board, the one Tier Maker's own page starts with.
         board = self.placer.tier_maker("library", view="all", snapshot=True)["snapshot"]
-        ranges, high = {}, 100
+        self.rev, self.ranges, high = board["rev"], {}, 100
         for tier in board["tiers"]:      # from the top down
-            ranges[tier["id"]] = (tier, tier["low"], high)
+            self.ranges[tier["id"]] = (tier, tier["low"], high)
             high = tier["low"] - 1
-        placed = {str(i): tier for tier, ids in board["rows"].items() for i in ids}
-        if only is not None:
-            placed = {i: placed[i] for i in only if i in placed}
-        if not placed:
-            return []
-        found = self.stash.call_GQL(
+        self.rows = {tier: [str(i) for i in ids] for tier, ids in board["rows"].items()}
+        placed = [i for ids in self.rows.values() for i in ids]
+        self.performers = {} if not placed else {str(p["id"]): p for p in self.stash.call_GQL(
             "query($ids: [ID!]) { findPerformers(ids: $ids, filter: {per_page: -1}) "
             "{ performers { id name disambiguation rating100 custom_fields } } }",
-            {"ids": list(placed)})["findPerformers"]["performers"]
-        out = []
-        for performer in found:
-            rating, stats = performer["rating100"], battle_stats(performer)
-            if not rating or not stats["battles"]:
-                continue
-            tier, low, high = ranges[placed[str(performer["id"])]]
-            if low <= rating <= high:
-                continue
-            target = next(t for t, lowest, _ in ranges.values() if rating >= lowest)
-            out.append({"id": str(performer["id"]), "name": performer["name"],
-                        "disambiguation": performer["disambiguation"] or "",
-                        "from": tier["name"], "to": target["name"], "tier": target["id"], "rating": rating,
-                        "past": low - rating if rating < low else rating - high, **stats})
-        return sorted(out, key=lambda row: (-row["rating"], int(row["id"])))
+            {"ids": placed})["findPerformers"]["performers"]}
+
+    def rating(self, item):
+        return (self.performers.get(item) or {}).get("rating100")
+
+    def fits(self, item, tier):
+        _, low, high = self.ranges[tier]
+        return low <= (self.rating(item) or 0) <= high
+
+    def mismatch(self, item):
+        """The performer's row for the page, or None when they fit or have no tier or rating."""
+        rating, at = self.rating(item), next((t for t, ids in self.rows.items() if item in ids), None)
+        if not rating or at is None or self.fits(item, at):
+            return None
+        performer, (tier, low, high) = self.performers[item], self.ranges[at]
+        target = next((t for t, lowest, _ in self.ranges.values() if rating >= lowest), None)
+        if target is None:      # below the lowest tier's cutoff
+            return None
+        return {"id": item, "name": performer["name"], "disambiguation": performer["disambiguation"] or "",
+                "from": tier["name"], "to": target["name"], "tier": target["id"], "rating": rating,
+                "past": low - rating if rating < low else rating - high, **battle_stats(performer)}
+
+    def mismatches(self):
+        """[{id, name, disambiguation, from, to, tier, rating, past, battles, last}],
+        highest rating first. `past` is how many points the rating is outside the tier."""
+        rows = [row for ids in self.rows.values() for i in ids if (row := self.mismatch(i))]
+        return sorted(rows, key=lambda row: (-row["rating"], int(row["id"])))
+
+    def anchor(self, item, tier):
+        """Who to place the performer directly above to follow the ratings, None for the
+        bottom. The order may have been changed by hand, so this is the spot with the fewest
+        neighbors on the wrong side. Those who don't fit the tier themselves don't count."""
+        rating = self.rating(item)
+        ids = [i for i in self.rows[tier] if i != item and self.fits(i, tier)]
+        wrong = best = sum(self.rating(i) > rating for i in ids)      # at the very top
+        at = 0
+        for index, other in enumerate(ids, 1):
+            wrong += (self.rating(other) < rating) - (self.rating(other) > rating)
+            if wrong <= best:       # on a tie the lower spot, below equal ratings
+                best, at = wrong, index
+        return ids[at] if at < len(ids) else None
+
+    def moved(self, item, tier, anchor, rev):
+        """Follow a move here instead of reading the whole board again."""
+        self.rev = rev
+        for ids in self.rows.values():
+            if item in ids:
+                ids.remove(item)
+        ids = self.rows[tier]
+        ids.insert(len(ids) if anchor is None else ids.index(anchor), item)
+
+    def disordered(self, tier):
+        """(settled, others): the most members already in rating order, highest first,
+        and those who have to move for the tier to follow the ratings. Unrated
+        performers are in neither."""
+        ids = [i for i in self.rows[tier] if self.rating(i)]
+        # Longest non-increasing run of ratings: `ends` holds, per length, the best last
+        # value so far (negated, so ascending) and `last` its index in `ids`.
+        ends, last, before = [], [], []
+        for index, item in enumerate(ids):
+            value = -self.rating(item)
+            at = bisect_right(ends, value)
+            before.append(last[at - 1] if at else None)
+            ends[at:at + 1], last[at:at + 1] = [value], [index]
+        keep, index = set(), last[-1] if last else None
+        while index is not None:
+            keep.add(index)
+            index = before[index]
+        return ([i for n, i in enumerate(ids) if n in keep], [i for n, i in enumerate(ids) if n not in keep])
+
+    def out_of_order(self):
+        return sum(len(self.disordered(tier)[1]) for tier in self.rows)
+
+    def order(self, limit, backup):
+        """Move up to `limit` performers within their tier so it follows the ratings.
+        {moved, left[, error]}; every move leaves at least one fewer to go."""
+        out, stale, backed_up = {"moved": 0}, 0, False
+        try:
+            while out["moved"] < limit:
+                tier, settled, others = next(
+                    ((t, *found) for t in self.rows if (found := self.disordered(t))[1]), (None, [], []))
+                if not others:
+                    break
+                item = others[0]
+                anchor = next((i for i in settled if self.rating(i) < self.rating(item)), None)
+                if not backed_up:
+                    backup()
+                    backed_up = True
+                try:
+                    reply = self.placer.tier_maker("placeAt", item=item, tier=tier, anchor=anchor, rev=self.rev)
+                except TierMakerError as exc:
+                    stale += 1
+                    if not str(exc).startswith(STALE):
+                        raise
+                    if stale == 5:
+                        raise TierMakerError("Tier Maker's board keeps changing. Close it and try again.") from exc
+                    self.load()
+                    continue
+                stale = 0
+                self.moved(item, tier, anchor, reply["rev"])
+                out["moved"] += 1
+        except Exception as exc:
+            log.error(str(exc))
+            out["error"] = str(exc)
+        return {**out, "left": self.out_of_order()}
 
     def run(self, items, backup):
-        """Move the given performers. Each is checked again first, so one whose tier or
-        rating changed since the page was loaded is judged as it is now."""
+        """Move the given performers. Each is checked against the board as it is now, so
+        one whose tier or rating changed since the page was loaded is judged afresh."""
         out = {"placed": [], "same": [], "kept": []}
-        rows = self.mismatches(items)
-        moving = {row["id"] for row in rows}
-        out["same"] = [i for i in items if i not in moving]
-        for tier in dict.fromkeys(row["tier"] for row in rows):
-            part = Placer(self.stash, self.KIND, tier, move=True).run(
-                [row["id"] for row in rows if row["tier"] == tier], backup)
-            for key in ("placed", "same", "kept"):
-                out[key] += part[key]
-            if part.get("error"):
-                out["error"] = part["error"]
-                break
+        backed_up = False
+        try:
+            for item in sorted(items, key=lambda i: -(self.rating(i) or 0)):
+                for _ in range(5):
+                    row = self.mismatch(item)
+                    if not row:
+                        out["same"].append(item)
+                        break
+                    if not backed_up:
+                        backup()
+                        backed_up = True
+                    anchor = self.anchor(item, row["tier"])
+                    try:
+                        reply = self.placer.tier_maker("placeAt", item=item, tier=row["tier"],
+                                                       anchor=anchor, rev=self.rev)
+                    except TierMakerError as exc:
+                        if not str(exc).startswith(STALE):
+                            raise
+                        self.load()
+                        continue
+                    self.moved(item, row["tier"], anchor, reply["rev"])
+                    out["placed"].append(item)
+                    break
+                else:
+                    raise TierMakerError("Tier Maker's board keeps changing. Close it and try again.")
+        except Exception as exc:
+            log.error(str(exc))
+            out["error"] = str(exc)
         return out
 
 
@@ -206,9 +312,12 @@ def main():
         if mode == "place":
             out = Placer(stash, args.get("kind"), args.get("tier"), args.get("move") is True).run(items, back_up)
         elif mode == "sync_preview":
-            out = {"rows": Sync(stash).mismatches()}
+            sync = Sync(stash)
+            out = {"rows": sync.mismatches(), "disordered": sync.out_of_order()}
         elif mode == "sync":
             out = Sync(stash).run(items, back_up)
+        elif mode == "order":
+            out = Sync(stash).order(ORDER_CHUNK, back_up)
         else:
             raise TierMakerError(f"Unknown operation: {mode}")
     except Exception as exc:

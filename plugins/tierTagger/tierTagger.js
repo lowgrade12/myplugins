@@ -129,9 +129,11 @@
   function SyncPage() {
     const { Link } = api.libraries.ReactRouterDOM;
     const [rows, setRows] = React.useState(null);
+    const [disordered, setDisordered] = React.useState(0);
     const [skipped, setSkipped] = React.useState(() => new Set());
     const [battles, setBattles] = React.useState("3");
     const [points, setPoints] = React.useState("2");
+    const [unbattled, setUnbattled] = React.useState(false);
     const [busy, setBusy] = React.useState("");
     const [message, setMessage] = React.useState("");
     const [error, setError] = React.useState("");
@@ -142,6 +144,7 @@
         const r = await operation("tierTagger", { mode: "sync_preview" });
         if (r.error) throw new Error(r.error);
         setRows(r.rows);
+        setDisordered(r.disordered);
         setSkipped(new Set());
       } catch (e) {
         setError(e.message);
@@ -150,7 +153,11 @@
     }
     React.useEffect(() => { load(); }, []);
 
-    const shown = (rows || []).filter((r) => r.battles >= (Number(battles) || 1) && r.past >= (Number(points) || 1));
+    // The limits are there for swings in battle ratings, so they only apply to those.
+    const battled = (rows || []).filter((r) => r.battles);
+    const fought = battled.filter((r) => r.battles >= (Number(battles) || 1) && r.past >= (Number(points) || 1));
+    const others = rows ? rows.length - battled.length : 0;
+    const shown = (rows || []).filter((r) => (r.battles ? fought.includes(r) : unbattled));
     const chosen = shown.filter((r) => !skipped.has(r.id));
 
     function toggle(ids, on) {
@@ -179,17 +186,45 @@
       if (failure) setError(failure);
     }
 
-    const hidden = rows ? rows.length - shown.length : 0;
+    async function order() {
+      setError("");
+      setMessage("");
+      let moved = 0;
+      let left = disordered;
+      let failure = "";
+      try {
+        while (left) {
+          setBusy(`Putting tiers in rating order: ${left} to go`);
+          const r = await operation("tierTagger", { mode: "order" });
+          moved += r.moved || 0;
+          if (r.error) throw new Error(r.error);
+          left = r.left;
+        }
+      } catch (e) {
+        failure = e.message;
+      }
+      setMessage(`${moved} moved within their tier.`);
+      await load();
+      if (failure) setError(failure);
+    }
+
+    const hidden = battled.length - fought.length;
     return h("div", { className: "tier-tagger-sync container" },
       h("h2", null, "Sync tiers from HotOrNot"),
-      h("p", null, "Performers whose rating has left the range of their Tier Maker tier since you ranked them. ",
-        "Moving changes the tier only, not the rating. They go to the bottom of the new tier."),
+      h("p", null, "Performers whose rating is outside the range of their Tier Maker tier. ",
+        "Moving changes the tier only, not the rating. They are placed by rating within the new tier."),
       h("div", { className: "tier-tagger-controls" },
         h(NumberField, { label: "Total battles, at least", value: battles, set: setBattles }),
         h(NumberField, { label: "Points outside the tier, at least (2 = 0.2)", value: points, set: setPoints }),
         h("button", { type: "button", className: "btn btn-secondary", disabled: !!busy, onClick: () => { setError(""); setMessage(""); load(); } }, "Refresh"),
         h("button", { type: "button", className: "btn btn-primary", disabled: !!busy || !chosen.length, onClick: move },
           `Move ${chosen.length}`)),
+      h("label", { className: "tier-tagger-check" },
+        h("input", { type: "checkbox", checked: unbattled, disabled: !!busy, onChange: (e) => setUnbattled(e.target.checked) }),
+        `Include performers with no battles${rows ? ` (${others})` : ""}, for example after changing tier cutoffs`),
+      rows && disordered > 0 && h("div", { className: "tier-tagger-controls" },
+        h("button", { type: "button", className: "btn btn-secondary", disabled: !!busy, onClick: order }, "Put tiers in rating order"),
+        h("span", null, `Out of rating order within their tier: ${disordered}. This replaces any order you made by hand.`)),
       h("div", { role: "status" }, busy || message),
       error && h("div", { role: "alert", className: "tier-tagger-error" }, error),
       rows && !busy && !shown.length && h("p", null, "Nobody to move."),
