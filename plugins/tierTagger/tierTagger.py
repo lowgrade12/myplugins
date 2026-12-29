@@ -1,9 +1,10 @@
 """Tier Tagger: bulk placement for Tier Maker.
 
-tierTagger.js calls this with the cards selected in a Stash list. Every change goes
-through Tier Maker's own "setTier" operation, the one its tier picker uses on detail
-pages. Nothing in Stash is edited, so no other plugin's update hooks run, and Tier
-Maker's database is only read, to back it up.
+tierTagger.js calls this with the cards selected in a Stash list, or from the page
+that moves performers whose HotOrNot rating left their tier. Every change goes through
+Tier Maker's own "setTier" operation, the one its tier picker uses on detail pages.
+Nothing in Stash is edited, so no other plugin's update hooks run, and Tier Maker's
+database is only read, to back it up.
 """
 import json
 import sqlite3
@@ -88,6 +89,76 @@ class Placer:
         return out
 
 
+class Sync:
+    """Performers whose rating, changed by HotOrNot battles, no longer fits their tier."""
+
+    KIND = "performers"
+
+    def __init__(self, stash):
+        self.stash = stash
+        self.placer = Placer(stash, self.KIND, None)
+
+    def mismatches(self, only=None):
+        """[{id, name, disambiguation, from, to, tier, rating, past, battles, last}],
+        highest rating first. `past` is how many points the rating is outside the tier."""
+        # A plain read of the whole board, the one Tier Maker's own page starts with.
+        board = self.placer.tier_maker("library", view="all", snapshot=True)["snapshot"]
+        ranges, high = {}, 100
+        for tier in board["tiers"]:      # from the top down
+            ranges[tier["id"]] = (tier, tier["low"], high)
+            high = tier["low"] - 1
+        placed = {str(i): tier for tier, ids in board["rows"].items() for i in ids}
+        if only is not None:
+            placed = {i: placed[i] for i in only if i in placed}
+        if not placed:
+            return []
+        found = self.stash.call_GQL(
+            "query($ids: [ID!]) { findPerformers(ids: $ids, filter: {per_page: -1}) "
+            "{ performers { id name disambiguation rating100 custom_fields } } }",
+            {"ids": list(placed)})["findPerformers"]["performers"]
+        out = []
+        for performer in found:
+            rating, stats = performer["rating100"], battle_stats(performer)
+            if not rating or not stats["battles"]:
+                continue
+            tier, low, high = ranges[placed[str(performer["id"])]]
+            if low <= rating <= high:
+                continue
+            target = next(t for t, lowest, _ in ranges.values() if rating >= lowest)
+            out.append({"id": str(performer["id"]), "name": performer["name"],
+                        "disambiguation": performer["disambiguation"] or "",
+                        "from": tier["name"], "to": target["name"], "tier": target["id"], "rating": rating,
+                        "past": low - rating if rating < low else rating - high, **stats})
+        return sorted(out, key=lambda row: (-row["rating"], int(row["id"])))
+
+    def run(self, items, backup):
+        """Move the given performers. Each is checked again first, so one whose tier or
+        rating changed since the page was loaded is judged as it is now."""
+        out = {"placed": [], "same": [], "kept": []}
+        rows = self.mismatches(items)
+        moving = {row["id"] for row in rows}
+        out["same"] = [i for i in items if i not in moving]
+        for tier in dict.fromkeys(row["tier"] for row in rows):
+            part = Placer(self.stash, self.KIND, tier, move=True).run(
+                [row["id"] for row in rows if row["tier"] == tier], backup)
+            for key in ("placed", "same", "kept"):
+                out[key] += part[key]
+            if part.get("error"):
+                out["error"] = part["error"]
+                break
+        return out
+
+
+def battle_stats(performer):
+    """HotOrNot's record for a performer: {battles, last}."""
+    stats = (performer.get("custom_fields") or {}).get("hotornot_stats")
+    try:
+        stats = json.loads(stats) if isinstance(stats, str) else stats
+        return {"battles": int(stats["total_matches"]), "last": stats.get("last_match") or ""}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {"battles": 0, "last": ""}
+
+
 def find_database(root=None):
     """Tier Maker's database next to this plugin, or one folder down."""
     root = root or HERE.parent
@@ -129,15 +200,20 @@ def back_up(source=None, folder=None, every=BACKUP_EVERY):
 def main():
     payload = json.loads(sys.stdin.read())
     args = payload.get("args") or {}
+    mode, items = args.get("mode"), [str(i) for i in args.get("ids") or []]
     try:
-        if args.get("mode") != "place":
-            raise TierMakerError(f"Unknown operation: {args.get('mode')}")
-        placer = Placer(StashInterface(payload["server_connection"]), args.get("kind"), args.get("tier"),
-                        args.get("move") is True)
-        out = placer.run([str(i) for i in args.get("ids") or []], back_up)
+        stash = StashInterface(payload["server_connection"])
+        if mode == "place":
+            out = Placer(stash, args.get("kind"), args.get("tier"), args.get("move") is True).run(items, back_up)
+        elif mode == "sync_preview":
+            out = {"rows": Sync(stash).mismatches()}
+        elif mode == "sync":
+            out = Sync(stash).run(items, back_up)
+        else:
+            raise TierMakerError(f"Unknown operation: {mode}")
     except Exception as exc:
         log.error(str(exc))
-        out = {"placed": [], "same": [], "kept": [], "error": str(exc)}
+        out = {"placed": [], "same": [], "kept": [], "rows": [], "error": str(exc)}
     print(json.dumps({"output": out}))
 
 

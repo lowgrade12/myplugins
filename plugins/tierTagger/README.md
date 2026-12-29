@@ -17,6 +17,24 @@ there and stay selected, with a button to move them.
 
 Reload the page to update Tier Maker's badges on the cards and any open tier board.
 
+## Sync from HotOrNot
+
+HotOrNot battles change a performer's rating but not their Tier Maker tier. **Settings >
+Tools > Sync tiers from HotOrNot** lists ranked performers whose rating is now outside
+their tier's range. Untick anyone you want to leave, then click **Move**.
+
+Two limits keep small swings out of the list: at least 3 battles in total, and a rating at
+least 2 points (0.2 on the decimal scale) outside the tier. Both can be changed on the page.
+
+Moved performers go to the bottom of the new tier, highest rating first. Their ratings
+stay as HotOrNot left them. Someone with battles whose rating you changed by hand is
+listed too, since Stash doesn't record what changed a rating.
+
+Sync before using **Review ratings** in Tier Maker with "Include changes to existing
+ratings" ticked: that writes ratings from the tiers and replaces the battle results.
+
+## What it doesn't touch
+
 Nothing is edited in Stash: no tags, no ratings. Other plugins that react to scene,
 performer or studio updates therefore don't run. Restash reads the tiers directly at its
 next run; to write ratings from tiers, use **Review ratings** in Tier Maker.

@@ -1,5 +1,7 @@
 // A tier bar for Stash's scene, performer and studio lists. It shows while cards are
-// selected; clicking a tier adds them to it in Tier Maker. Nothing in Stash is edited.
+// selected; clicking a tier adds them to it in Tier Maker. Also a page, under Settings >
+// Tools, that moves performers whose HotOrNot rating left their tier. Nothing in Stash
+// is edited.
 (function () {
   "use strict";
   const api = window.PluginApi;
@@ -111,6 +113,126 @@
           onClick: () => { setError(""); if (!tiers) setAttempt(attempt + 1); },
         }, tiers ? "Dismiss" : "Retry")));
   }
+
+  // --- Sync from HotOrNot ------------------------------------------------
+
+  const SYNC_PATH = "/plugins/tier-tagger-sync";
+
+  function NumberField({ label, value, set }) {
+    return h("label", { className: "tier-tagger-field" }, label,
+      h("input", {
+        type: "number", min: 1, max: 999, value, className: "form-control",
+        onChange: (e) => set(e.target.value),
+      }));
+  }
+
+  function SyncPage() {
+    const { Link } = api.libraries.ReactRouterDOM;
+    const [rows, setRows] = React.useState(null);
+    const [skipped, setSkipped] = React.useState(() => new Set());
+    const [battles, setBattles] = React.useState("3");
+    const [points, setPoints] = React.useState("2");
+    const [busy, setBusy] = React.useState("");
+    const [message, setMessage] = React.useState("");
+    const [error, setError] = React.useState("");
+
+    async function load() {
+      setBusy("Comparing ratings with tiers…");
+      try {
+        const r = await operation("tierTagger", { mode: "sync_preview" });
+        if (r.error) throw new Error(r.error);
+        setRows(r.rows);
+        setSkipped(new Set());
+      } catch (e) {
+        setError(e.message);
+      }
+      setBusy("");
+    }
+    React.useEffect(() => { load(); }, []);
+
+    const shown = (rows || []).filter((r) => r.battles >= (Number(battles) || 1) && r.past >= (Number(points) || 1));
+    const chosen = shown.filter((r) => !skipped.has(r.id));
+
+    function toggle(ids, on) {
+      const next = new Set(skipped);
+      ids.forEach((id) => (on ? next.delete(id) : next.add(id)));
+      setSkipped(next);
+    }
+
+    async function move() {
+      setError("");
+      setMessage("");
+      let moved = 0;
+      let failure = "";
+      try {
+        for (let i = 0; i < chosen.length; i += CHUNK) {
+          setBusy(`Moving: ${i} of ${chosen.length}`);
+          const r = await operation("tierTagger", { mode: "sync", ids: chosen.slice(i, i + CHUNK).map((x) => x.id) });
+          moved += r.placed.length;
+          if (r.error) throw new Error(r.error);
+        }
+      } catch (e) {
+        failure = e.message;
+      }
+      setMessage(`${moved} moved to a new tier.`);
+      await load();
+      if (failure) setError(failure);
+    }
+
+    const hidden = rows ? rows.length - shown.length : 0;
+    return h("div", { className: "tier-tagger-sync container" },
+      h("h2", null, "Sync tiers from HotOrNot"),
+      h("p", null, "Performers whose rating has left the range of their Tier Maker tier since you ranked them. ",
+        "Moving changes the tier only, not the rating. They go to the bottom of the new tier."),
+      h("div", { className: "tier-tagger-controls" },
+        h(NumberField, { label: "Total battles, at least", value: battles, set: setBattles }),
+        h(NumberField, { label: "Points outside the tier, at least (2 = 0.2)", value: points, set: setPoints }),
+        h("button", { type: "button", className: "btn btn-secondary", disabled: !!busy, onClick: () => { setError(""); setMessage(""); load(); } }, "Refresh"),
+        h("button", { type: "button", className: "btn btn-primary", disabled: !!busy || !chosen.length, onClick: move },
+          `Move ${chosen.length}`)),
+      h("div", { role: "status" }, busy || message),
+      error && h("div", { role: "alert", className: "tier-tagger-error" }, error),
+      rows && !busy && !shown.length && h("p", null, "Nobody to move."),
+      hidden > 0 && h("p", null, `${hidden} more left out by the limits above.`),
+      shown.length > 0 && h("div", { className: "tier-tagger-scroll" }, h("table", { className: "table" },
+        h("thead", null, h("tr", null,
+          h("th", null, h("input", {
+            type: "checkbox", "aria-label": "Select all", checked: chosen.length === shown.length, disabled: !!busy,
+            onChange: (e) => toggle(shown.map((r) => r.id), e.target.checked),
+          })),
+          ["Performer", "Tier", "Rating", "Battles", "Last battle"].map((t) => h("th", { key: t }, t)))),
+        h("tbody", null, shown.map((r) => h("tr", { key: r.id },
+          h("td", null, h("input", {
+            type: "checkbox", "aria-label": `Move ${r.name}`, checked: !skipped.has(r.id), disabled: !!busy,
+            onChange: (e) => toggle([r.id], e.target.checked),
+          })),
+          h("td", null, h(Link, { to: `/performers/${r.id}` }, r.name), r.disambiguation && ` (${r.disambiguation})`),
+          h("td", null, `${r.from} → ${r.to}`),
+          h("td", null, (r.rating / 10).toFixed(1)),
+          h("td", null, r.battles),
+          h("td", null, r.last ? new Date(r.last).toLocaleDateString() : "")))))));
+  }
+
+  // Settings > Tools has two sections; the first one holds the GraphQL playground link.
+  function hasPlayground(node) {
+    if (Array.isArray(node)) return node.some(hasPlayground);
+    if (!node?.props) return false;
+    return node.props.href === "/playground" || hasPlayground(node.props.heading) || hasPlayground(node.props.children);
+  }
+
+  api.register.route(SYNC_PATH, SyncPage);
+  api.patch.after("SettingsToolsSection", (...args) => {
+    const rendered = args[args.length - 1];
+    if (!hasPlayground(args[0]?.children)) return rendered;
+    const { Link } = api.libraries.ReactRouterDOM;
+    return h(React.Fragment, null, rendered,
+      h(api.components.Setting, {
+        key: "tier-tagger-sync",
+        heading: h(Link, { to: SYNC_PATH }, h("button", { type: "button", className: "btn btn-primary" }, "Sync tiers from HotOrNot")),
+      }));
+  });
+
+  // --- The tier bar ------------------------------------------------------
 
   for (const [component, kind] of Object.entries(LISTS)) {
     // Called with the component's arguments followed by what it rendered.

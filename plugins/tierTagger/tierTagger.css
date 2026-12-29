@@ -48,3 +48,28 @@
 .tier-tagger-error {
   color: #ff9d9d;
 }
+
+.tier-tagger-sync {
+  padding-bottom: 4rem;
+  padding-top: 1rem;
+}
+
+.tier-tagger-controls {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.tier-tagger-field {
+  margin: 0;
+}
+
+.tier-tagger-field input {
+  width: 6rem;
+}
+
+.tier-tagger-scroll {
+  overflow-x: auto;
+}
