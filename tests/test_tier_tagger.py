@@ -134,6 +134,74 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertIn("keeps changing", run(stash, ["1"])["error"])
 
 
+class FakeLibrary(FakeStash):
+    """Adds performers: {id: (tier name, rating, battles)}."""
+
+    TIERS = [("S", 90), ("A", 80), ("B", 1)]
+
+    def __init__(self, performers):
+        super().__init__({i: f"id-{t}" for i, (t, _, _) in performers.items() if t})
+        self.tiers = [{"id": f"id-{n}", "name": n, "low": low} for n, low in self.TIERS]
+        self.performers = performers
+
+    def call_GQL(self, query, variables=None):
+        if "findPerformers" not in query:
+            return super().call_GQL(query, variables)
+        return {"findPerformers": {"performers": [
+            {"id": i, "name": f"P{i}", "disambiguation": None, "rating100": rating,
+             "custom_fields": {} if battles is None else
+             {"hotornot_stats": '{"total_matches":%d,"last_match":"2026-12-28T10:00:00Z"}' % battles}}
+            for i, (_, rating, battles) in self.performers.items() if i in variables["ids"]]}}
+
+    def tier_maker(self, op, kind, **a):
+        assert kind == "performers"
+        if op == "library":
+            assert a == {"view": "all", "snapshot": True}
+            return {"snapshot": {"tiers": self.tiers, "rows": {
+                t["id"]: [i for i, p in self.placed.items() if p == t["id"]] for t in self.tiers}}}
+        return super().tier_maker(op, "scenes", **a)
+
+
+class SyncTests(unittest.TestCase):
+    def rows(self, performers):
+        return [(r["id"], r["from"], r["to"], r["past"]) for r in tt.Sync(FakeLibrary(performers)).mismatches()]
+
+    def test_lists_ratings_outside_the_tier_highest_first(self):
+        self.assertEqual(self.rows({
+            "1": ("S", 88, 9), "2": ("A", 93, 4), "3": ("S", 70, 3), "4": ("B", 85, 1)}),
+            [("2", "A", "S", 4), ("1", "S", "A", 2), ("4", "B", "A", 6), ("3", "S", "B", 20)])
+
+    def test_tier_edges_belong_to_the_tier(self):
+        self.assertEqual(self.rows({"1": ("S", 100, 5), "2": ("S", 90, 5), "3": ("A", 89, 5), "4": ("A", 80, 5),
+                                    "5": ("B", 79, 5), "6": ("B", 1, 5)}), [])
+
+    def test_ignores_unrated_unranked_and_never_battled(self):
+        self.assertEqual(self.rows({"1": ("S", None, 5), "2": (None, 50, 5), "3": ("S", 50, None), "4": ("S", 50, 0)}), [])
+
+    def test_unreadable_stats_count_as_no_battles(self):
+        for stats in (None, "nonsense", "[]", "{}", 5):
+            self.assertEqual(tt.battle_stats({"custom_fields": {"hotornot_stats": stats}})["battles"], 0)
+
+    def test_moves_only_the_given_performers_highest_rating_first(self):
+        stash = FakeLibrary({"1": ("S", 82, 9), "2": ("S", 88, 9), "3": ("S", 50, 9), "4": ("S", 85, 9), "5": ("B", 95, 9)})
+        out = tt.Sync(stash).run(["1", "2", "3", "5"], lambda: None)
+        self.assertEqual(sorted(out["placed"]), ["1", "2", "3", "5"])
+        self.assertEqual(stash.placed, {"1": "id-A", "2": "id-A", "3": "id-B", "4": "id-S", "5": "id-S"})
+        self.assertEqual([i for i in stash.order if i in "12"], ["2", "1"])
+
+    def test_someone_fixed_since_the_page_loaded_is_left_alone(self):
+        stash = FakeLibrary({"1": ("A", 85, 9)})
+        self.assertEqual(tt.Sync(stash).run(["1"], self.fail), {"placed": [], "same": ["1"], "kept": []})
+        self.assertEqual(stash.order, [])
+
+    def test_stops_at_the_first_error(self):
+        def broken():
+            raise tt.TierMakerError("disk full")
+        stash = FakeLibrary({"1": ("S", 85, 9), "2": ("S", 50, 9)})
+        self.assertEqual(tt.Sync(stash).run(["1", "2"], broken)["error"], "disk full")
+        self.assertEqual(stash.order, [])
+
+
 class BackupTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
